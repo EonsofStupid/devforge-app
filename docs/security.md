@@ -7,8 +7,10 @@ to a network or put multiple customers into one backend.
 - The launch command binds to 127.0.0.1. The MCP guard requires a 32-character
   minimum bearer secret, rejects browser Origin headers and non-loopback Host
   headers, and fails closed when the secret is missing. No token is committed.
-- The developer must approve each request in the IDE. Workspace trust is required.
-  Mutations require a second confirmation with the target and actual edit data.
+- Reads and planning require contextual consent in the IDE. Workspace trust is
+  required. Mutations require a local decision in the visual review dialog, which
+  shows the target and actual code changes. Agent-requested apply waits for that
+  decision; the UI can also initiate apply through the same checked core path.
 - Only existing local file URIs in the single workspace root are accepted.
   Backend realpath checks reject symlinks/junctions escaping that root, sibling
   prefixes, virtual files and missing files. Only loaded editor models are used.

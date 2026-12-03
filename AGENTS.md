@@ -10,3 +10,7 @@
 - Document real validation and failures. Do not claim benchmark savings without data.
 - Keep copied code and dependency license provenance explicit.
 - Run npm test and the relevant application build before uploading changes.
+- Treat visual understanding and direct interaction as core product behavior.
+- Drive UI with typed signals and explicit outcomes; no hidden edits or assumed approval.
+- Design multi-file review as a queue: inspect one file at a time or approve a clear group.
+- Keep tooltips, help modals, keyboard access and beginner-friendly language in the interaction pattern.

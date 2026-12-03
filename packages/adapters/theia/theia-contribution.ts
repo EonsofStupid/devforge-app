@@ -1,4 +1,4 @@
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
@@ -16,6 +16,13 @@ import { IdeError, type IdeAdapter, type Position, type TextEdit } from '../../c
 import { CapabilityService } from '../../capabilities/service.js';
 import { inputSchema, jsonSchema, toolName, toolDescription } from '../../mcp-server/tools.js';
 import { WorkspaceScope } from '../../permissions/scope.js';
+import { ReviewSession } from '../../review/review-session.js';
+import { z } from 'zod';
+import { reviewDocument } from '../../review/document-review.js';
+import { showDocumentReview } from './document-review-dialog.js';
+
+const documentReviewName = 'devforge_review_document';
+const documentReviewSchema = z.object({ uri: z.string().min(1).max(4096), purpose: z.string().max(500).optional() }).strict();
 
 @injectable()
 export class TheiaContribution implements MCPFrontendContribution, IdeAdapter {
@@ -24,10 +31,34 @@ export class TheiaContribution implements MCPFrontendContribution, IdeAdapter {
   @inject(WorkspaceService) protected readonly folders!: WorkspaceService;
   @inject(WorkspaceTrustService) protected readonly trust!: WorkspaceTrustService;
   @inject(WorkspaceScope) protected readonly scope!: WorkspaceScope;
-  private readonly service = new CapabilityService(this);
+  @inject(ReviewSession) protected readonly review!: ReviewSession;
+  private readonly service = new CapabilityService(this, () => Date.now(), signal => this.review.publish(signal));
+  @postConstruct() protected initializeReview(): void {
+    this.review.action = (changeId, action) => this.service.execute({ operation: action === 'apply' ? 'edit.apply' : 'edit.reject', changeId });
+  }
 
-  getTools(): Tool[] { return [{ name: toolName, description: toolDescription, inputSchema: jsonSchema as Tool['inputSchema'] }]; }
+  getTools(): Tool[] { return [
+    { name: toolName, description: toolDescription, inputSchema: jsonSchema as Tool['inputSchema'] },
+    { name: documentReviewName, description: 'Bring one open workspace document forward for the developer to review, edit and save. Returns a compact outcome and whether it changed; read the document separately only if needed.', inputSchema: z.toJSONSchema(documentReviewSchema) as Tool['inputSchema'] }
+  ]; }
   getTool(name: string): ToolProvider | undefined {
+    if (name === documentReviewName) return { inputSchema: documentReviewSchema, handler: async raw => {
+      let input: unknown;
+      try { input = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return { status: 'error', code: 'invalid_request' }; }
+      const parsed = documentReviewSchema.safeParse(input);
+      if (!parsed.success) return { status: 'error', code: 'invalid_request' };
+      const { uri, purpose } = parsed.data;
+      try {
+        const allowed = async () => this.folders.tryGetRoots().length === 1 && await this.trust.getWorkspaceTrust() && await this.validScope(uri);
+        return await reviewDocument({
+          allowed,
+          snapshot: () => this.snapshot(uri),
+          review: snapshot => showDocumentReview(uri, purpose ?? '', snapshot.text),
+          apply: (version, text) => { const model = this.model(uri); if (model.getVersionId() !== version) throw new IdeError('conflict', 'Document changed'); model.pushStackElement(); model.pushEditOperations(null, [{ range: model.getFullModelRange(), text, forceMoveMarkers: false }], () => null); model.pushStackElement(); },
+          save: async () => { const document = this.workspace.getTextDocument(uri); if (!document) throw new Error('Document closed'); await document.save(); }
+        });
+      } catch (error) { return { status: 'error', code: error instanceof IdeError ? error.code : 'provider_error', message: error instanceof IdeError ? error.message : 'Unable to open the document review.' }; }
+    } };
     if (name !== toolName) return;
     return { inputSchema, handler: async raw => {
       // Theia 1.77 serializes frontend arguments as a JSON string.
@@ -38,10 +69,13 @@ export class TheiaContribution implements MCPFrontendContribution, IdeAdapter {
       return this.service.execute(request);
     } };
   }
-  async authorize(): Promise<boolean> {
+  async authorize(context?: { operation: string; uri?: string; changeId?: string }): Promise<boolean> {
     if (this.folders.tryGetRoots().length !== 1 || !await this.trust.getWorkspaceTrust()) return false;
-    // Every call requires local approval, including reads. No agent-supplied approval flag.
-    return await new ConfirmDialog({ title: 'DevForge IDE access', msg: 'Allow one MCP operation on loaded documents in this workspace?' }).open() === true;
+    // Applying still requires a local decision in the visual review surface.
+    if (context?.operation === 'edit.apply' || context?.operation === 'edit.reject' || context?.operation === 'edit.status') return true;
+    const description = context?.operation.endsWith('.preview') ? 'prepare a change preview (your file will not change)' : context?.operation === 'capabilities' ? 'check which IDE operations are available' : context?.operation === 'text.search' ? 'find exact text in the open file' : context?.operation === 'code.diagnostics' ? 'read the current Problems list' : context?.operation === 'symbol.references' ? 'find references using the IDE' : 'request an IDE operation';
+    const file = context?.uri ? `\n${decodeURIComponent(new URL(context.uri).pathname)}` : '';
+    return await new ConfirmDialog({ title: 'DevForge request', msg: `Allow DevForge to ${description}?${file}`, ok: 'Allow', cancel: 'Decline' }).open() === true;
   }
   private async validScope(uri: string): Promise<boolean> {
     const roots = this.folders.tryGetRoots();
@@ -95,9 +129,9 @@ export class TheiaContribution implements MCPFrontendContribution, IdeAdapter {
     const m = this.model(uri);
     return editor.getModelMarkers({ resource: m.uri }).map(d => ({ uri, line: d.startLineNumber - 1, character: d.startColumn - 1, severity: d.severity, message: d.message.slice(0, 300) }));
   }
-  async confirm(preview: { uri: string; edits: TextEdit[] }): Promise<boolean> {
-    const approved = await new ConfirmDialog({ title: 'Apply DevForge preview?', msg: `${preview.uri}\n${preview.edits.length} edits\n${JSON.stringify(preview.edits).slice(0, 12000)}` }).open();
-    return approved === true && await this.trust.getWorkspaceTrust() && await this.validScope(preview.uri);
+  async confirm(preview: { changeId: string; uri: string; edits: TextEdit[] }): Promise<boolean> {
+    const approved = await this.review.waitForApproval(preview.changeId);
+    return approved && await this.trust.getWorkspaceTrust() && await this.validScope(preview.uri);
   }
   apply(uri: string, version: number, edits: TextEdit[]): void {
     const m = this.model(uri);

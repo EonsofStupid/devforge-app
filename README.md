@@ -7,6 +7,13 @@ Theia as its first adapter. It extends upstream Theia without a fork and uses th
 IDE's existing Monaco language providers. It starts no language servers itself.
 It is an early single-user local prototype, not a hosted multi-tenant service.
 
+The product goal is a clear visual layer over the IDE: people can absorb and
+interact with files, folders and code, review changes at their own pace, and
+learn through contextual help. Typed operation signals now open a native Changes
+panel with before/after code and direct approve/reject controls. Multi-file review
+is designed as a queue with per-file navigation or group approval; the current
+executor still produces single-file proposals.
+
 ## Run
 
 Use Node 22 or 24 and npm. Native dependencies may require a compiler toolchain;
@@ -31,7 +38,7 @@ npm run ide:start
 
 Connect an MCP client to `http://127.0.0.1:3000/mcp` using Streamable HTTP with
 `Authorization: Bearer <your token>`. Browser-origin requests are rejected.
-Theia appends an IDE-window delegate ID to `devforge_ide`; discover the full name
+Theia appends an IDE-window delegate ID to each tool; discover the full name
 with `tools/list`. Never assume the suffix is stable. Keep one IDE window open.
 Theia 1.77 wraps frontend results as JSON text in MCP `content`; parse that JSON
 and inspect its `status` and `code`. The standalone SDK test also checks
@@ -43,12 +50,19 @@ Example arguments to the discovered tool:
 {"request":{"operation":"capabilities","uri":"file:///absolute/workspace/example.ts"}}
 ```
 
-Then call `text.replace.preview` with `uri`, `literal`, and `replacement`. Review
-the returned ranges and replacement text; call `edit.apply` with its `changeId`.
-The IDE asks the developer to approve access for each call and separately confirms
-an edit. A stale, expired, declined or reused preview cannot be applied. Changes
+Then call `text.replace.preview` with `uri`, `literal`, and `replacement`. The
+change-review dialog opens over the editor before the file changes. Review the
+before/after code, open the full file, and use the tooltips or learning modal.
+Click **Approve and apply** directly in the dialog, or **Reject change**. An agent
+can also call `edit.apply` with the `changeId`; it waits for the same local UI
+decision. A stale, expired, declined or reused preview cannot be applied. Changes
 are native undoable editor edits; save through the IDE. Auto-save remains an IDE
 setting, so `persisted: false` means DevForge makes no persistence guarantee.
+
+The `devforge_review_document` tool brings one already-open workspace document
+into a foreground editor. The developer can navigate Markdown headings, edit
+and save, or cancel. The response reports whether it changed without returning
+the document; the client can read it separately when needed.
 
 ## Actual scope
 
@@ -61,6 +75,8 @@ setting, so `persisted: false` means DevForge makes no persistence guarantee.
 | `symbol.rename.preview` | Existing rename provider; only plain edits to the same loaded document |
 | `code.diagnostics` | Current marker snapshot; not a fresh compilation guarantee |
 | `edit.apply` | Human-confirmed, version-checked, one-shot native edit |
+| `edit.reject` | Invalidate a retained preview without applying it |
+| `edit.status` | Return a compact review state for a change ID, without file contents |
 | `workspace.move` | Explicitly unsupported, including import updates; no raw move fallback |
 | Cross-document rename, code actions, recursive search | Explicitly unsupported in this slice |
 
@@ -77,7 +93,9 @@ tool contract; `adapters/theia` binds native services; `permissions` owns scope
 and transport checks. Tests cover contract behavior and real MCP SDK exchange.
 No empty future adapter packages or proprietary service stubs are included.
 
-See [architecture](docs/architecture.md), [security](docs/security.md),
+See [plugin and runtime direction](docs/plugin-runtime-direction.md),
+[visual review and signal patterns](docs/visual-review.md),
+[architecture](docs/architecture.md), [security](docs/security.md),
 [upstream audit](research/upstream-audit.md), [validation](docs/validation.md),
 [benchmark plan](benchmarks/README.md), and [notices](THIRD_PARTY_NOTICES).
 

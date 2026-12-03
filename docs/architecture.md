@@ -5,6 +5,11 @@ the deterministic tooling already serving the developer. The contract describes
 intent, scope, preview identity and outcomes rather than keystrokes. Theia is an
 adapter, not part of the provider-independent contract.
 
+Visual understanding and direct interaction are core product behavior. Typed
+review signals drive a native Changes view and beginner-friendly learning help;
+local decisions return through the same capability service. See
+[visual-review.md](visual-review.md) for the contract and multi-file direction.
+
 Flow: external MCP client → secured upstream Theia MCP endpoint → frontend
 contribution → capability service → adapter → existing Monaco providers/models.
 Theia owns frontend/backend RPC and MCP transport. DevForge rebinds its server
@@ -31,8 +36,10 @@ server, parser, AST index, test runner, debugger or model orchestration is added
 
 1. Install and pin a redistributable language extension; run semantic rename
    and reference fixtures through a real provider and language server in Theia.
-2. Design cross-document edit locking, save semantics, rollback and previews
-   before enabling broader rename. Do not advertise atomic workspace edits.
+2. Extend the established review queue to real multi-file provider results. Let
+   users inspect files sequentially or approve the group. Add per-file version
+   checks, progress and honest partial-failure outcomes; do not require or claim
+   a global transaction that the native executor cannot provide.
 3. Add import-aware move only when participating providers are discovered and
    their will/did-rename flow is integrated and tested. Missing support must be
    visible; explicit raw filesystem moves would be a different capability.

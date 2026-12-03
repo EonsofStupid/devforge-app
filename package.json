@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test lib/tests/*.test.js",
     "test:live": "node tests/live-mcp.mjs",
+    "test:review": "node tests/live-review.mjs",
     "ide:install": "npm install",
     "ide:build": "npm run build --workspace @devforge/ide",
     "ide:start": "npm start --workspace @devforge/ide --"
