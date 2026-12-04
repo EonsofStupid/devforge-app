@@ -86,6 +86,10 @@ exports.run = async function run() {
   const guideResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ide_guide_find_replace', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
   const guideResult = await guideResponse.json();
   assert.equal(guideResult.result.structuredContent.status, 'requested', 'Guided search request reached the real extension host');
+  const routedResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'Saved via DevForge', replacement: 'Updated' } } } }) });
+  const routedResult = (await routedResponse.json()).result.structuredContent;
+  assert.equal(routedResult.status, 'requested', 'Structured intent reaches the actual VS Code host');
+  assert.equal(routedResult.route, 'ide_guide_find_replace');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Requesting a guide does not edit the file');
   const reviewRequest = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ide_review_workspace_file', arguments: { path: 'plan.md', purpose: 'Review the plan' } } }) });
   for (let attempt = 0; !api.pending && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 25));

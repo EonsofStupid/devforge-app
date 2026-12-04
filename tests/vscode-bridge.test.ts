@@ -30,6 +30,22 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
         assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_guide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_review_workspace_file'));
+        assert.ok(tools.some(tool => tool.name === 'ide_execute_intent'));
+        assert.ok(tools.some(tool => tool.name === 'ide_select_model'));
+        const selection = await client.callTool({ name: 'ide_select_model', arguments: { request: {
+          profiles: [{ id: 'local', provider: 'example', available: true, runsLocally: true, supportsTools: true, inputModalities: ['text'], contextWindowTokens: 8000, priority: 1 }],
+          requirements: { inputModalities: ['text'], minContextTokens: 1000, localOnly: true, requireTools: true }, preference: 'priority'
+        } } });
+        assert.equal((selection.structuredContent as { status: string; model: string }).model, 'local');
+        guide = undefined;
+        const plan = await client.callTool({ name: 'ide_route_intent', arguments: { request: { intent: 'find_replace', query: 'alpha', replacement: 'beta' } } });
+        assert.equal((plan.structuredContent as { status: string }).status, 'ready');
+        assert.equal(guide, undefined, 'Routing alone does not present the guide');
+        const routed = await client.callTool({ name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'alpha', replacement: 'beta' } } });
+        assert.deepEqual(routed.structuredContent, { status: 'requested', route: 'ide_guide_find_replace' });
+        assert.deepEqual(guide, { query: 'alpha', replacement: 'beta' });
+        const unsupported = await client.callTool({ name: 'ide_execute_intent', arguments: { request: { intent: 'semantic_rename', path: 'src/a.ts', line: 0, character: 0, newName: 'beta' } } });
+        assert.equal((unsupported.structuredContent as { status: string }).status, 'unsupported');
         const listing = await client.callTool({ name: 'ide_list_review_documents', arguments: {} });
         assert.deepEqual(listing.structuredContent, { status: 'ok', workspace: 'project', files: ['docs/plan.md'], truncated: false });
         const document = await client.callTool({ name: 'ide_review_workspace_file', arguments: { path: 'docs/plan.md', purpose: 'Review the plan' } });

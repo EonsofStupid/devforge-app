@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Tooltip from './Tooltip.svelte';
   import LearningContent from './LearningContent.svelte';
+  import PatternLibrary from './PatternLibrary.svelte';
   import MarkdownPreview, { parsePreview } from './MarkdownPreview.svelte';
 
   type VscodeApi = { postMessage(message: object): void };
@@ -27,10 +28,11 @@
   let previewContainer: HTMLDivElement;
   let reviewMode: 'read' | 'edit' = 'read';
   let learningDialog: HTMLDialogElement;
+  let libraryDialog: HTMLDialogElement;
   let guideDialog: HTMLDialogElement;
   let learningId: 'did-you-know.undo' | 'did-you-know.semantic-rename' | 'knowledge-drop.find-replace' | 'knowledge-drop.review-document' = 'did-you-know.undo';
   let learningSession = 0;
-  let pendingLearning = false;
+  let pendingLearning: (typeof learningId)[] = [];
   let guideQueue: { query: string; replacement?: string }[] = [];
   let guideQuery = '';
   let guideReplacement: string | undefined;
@@ -51,8 +53,11 @@
     send({ type: 'closeReview', uri: documentUri, changed: false });
   }
   function showNextDialog() {
-    if (reviewDialog.open || learningDialog.open || guideDialog.open) return;
-    if (pendingLearning) { pendingLearning = false; learningDialog.showModal(); }
+    if (reviewDialog.open || learningDialog.open || guideDialog.open || libraryDialog.open) return;
+    if (pendingLearning.length) {
+      learningId = pendingLearning[0]; pendingLearning = pendingLearning.slice(1);
+      learningSession++; learningDialog.showModal();
+    }
     else if (guideQueue.length) {
       const next = guideQueue[0]; guideQueue = guideQueue.slice(1);
       guideQuery = next.query; guideReplacement = next.replacement; guideDialog.showModal();
@@ -69,6 +74,10 @@
   }
   function showLearning(id: typeof learningId) {
     learningId = id; learningSession++; learningDialog.showModal();
+  }
+  function openLibraryLesson(id: typeof learningId) {
+    libraryDialog.close();
+    showLearning(id);
   }
   function openGuidedSearch() {
     query = guideQuery; replacement = guideReplacement ?? '';
@@ -117,14 +126,18 @@
       } else if (message.type === 'operation' && typeof message.message === 'string') {
         status = message.message; error = '';
       } else if (message.type === 'learning' && message.interaction && ['did-you-know.undo', 'did-you-know.semantic-rename', 'knowledge-drop.find-replace', 'knowledge-drop.review-document'].includes(message.interaction.id)) {
-        learningId = message.interaction.id; learningSession++;
-        await tick(); if (!learningDialog.open && !reviewDialog.open && !guideDialog.open) learningDialog.showModal();
-        else if (reviewDialog.open || guideDialog.open) { pendingLearning = true; status = 'A learning request is ready when you finish the current dialog.'; }
+        const requestedId: typeof learningId = message.interaction.id;
+        await tick();
+        if (!learningDialog.open && !reviewDialog.open && !guideDialog.open && !libraryDialog.open) showLearning(requestedId);
+        else if (pendingLearning.length < 16) {
+          pendingLearning = [...pendingLearning, requestedId];
+          status = 'A learning request is ready when you finish the current dialog.';
+        } else status = 'The learning queue is full. Finish the open lessons before requesting more.';
       } else if (message.type === 'searchGuide' && typeof message.query === 'string' && message.query.length > 0 && message.query.length <= 4096 && (message.replacement === undefined || (typeof message.replacement === 'string' && message.replacement.length <= 4096))) {
         if (guideQueue.length >= 16) { status = 'The guided-search queue is full. Finish the open guides before requesting more.'; return; }
         guideQueue = [...guideQueue, { query: message.query, replacement: message.replacement }];
         await tick();
-        if (!guideDialog.open && !reviewDialog.open && !learningDialog.open) showNextDialog();
+        if (!guideDialog.open && !reviewDialog.open && !learningDialog.open && !libraryDialog.open) showNextDialog();
         else status = 'A guided search is ready when you finish the current dialog.';
       }
     };
@@ -178,6 +191,7 @@
         <div class="section-label"><span>LEARN AS YOU GO</span><span>✦</span></div>
         <div class="knowledge-card"><div class="knowledge-top"><span class="spark">✦</span><span class="pill">DID YOU KNOW?</span></div><h3>Your editor remembers.</h3><p>Undo lets you step back through editor changes. It’s a useful way to explore while staying in control.</p><button class="text-link" on:click={() => showLearning('did-you-know.undo')}>A little more about Undo <span>→</span></button></div>
         <div class="lesson-card"><div class="lesson-icon">✳</div><div><span class="card-kicker">KNOWLEDGE DROP</span><h3>Find it. Understand it.</h3><p>Learn how to review matching text before applying a replacement.</p><button class="text-link" on:click={() => showLearning('knowledge-drop.find-replace')}>Explore this lesson <span>→</span></button></div></div>
+        <button class="library-link" type="button" on:click={() => libraryDialog.showModal()}>Browse the learning library <span>→</span></button>
         <div class="small-note"><span>◉</span><p><strong>Your IDE does the work.</strong><br />DevForge connects you to the tools already in your editor.</p></div>
       </aside>
     </div>
@@ -202,6 +216,10 @@
   {#key learningSession}<LearningContent interactionId={learningId} on:close={() => learningDialog.close()} />{/key}
 </dialog>
 
+<dialog class="library-dialog" bind:this={libraryDialog} on:close={showNextDialog} aria-labelledby="library-title">
+  <PatternLibrary on:close={() => libraryDialog.close()} on:select={event => openLibraryLesson(event.detail)} />
+</dialog>
+
 <dialog class="guide-dialog" bind:this={guideDialog} on:close={showNextDialog} aria-labelledby="guide-title">
   <div class="guide-heading"><div><div class="eyebrow"><span></span> GUIDED IDE ACTION</div><h2 id="guide-title">Find and Replace, together</h2></div><button class="icon-button" aria-label="Close guided search" on:click={() => guideDialog.close()}>×</button></div>
   <p>An assistant suggested a workspace search. Open it in your editor, look through the matches, and decide what to do next.</p>
@@ -221,5 +239,6 @@
   .outline-list button.nested{padding-left:20px;font-size:12px}.document-bar{align-items:center}.view-switch{display:flex;gap:3px;letter-spacing:normal}.view-switch button{padding:5px 12px;border:1px solid transparent;border-radius:5px;background:transparent;color:#b8bfce;font-size:12px}.view-switch button[aria-pressed="true"]{background:#423a65;color:#fff;border-color:#b1a0ed55}.preview-container{flex:1;min-height:300px;overflow:hidden}
   .inline-lesson{display:block;margin-top:15px;border:0;background:transparent;padding:0;color:#c8bbff;font-size:12px;font-weight:650;text-align:left}.inline-lesson:hover{text-decoration:underline}
   .guide-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}.guide-heading{display:flex;justify-content:space-between;gap:16px}.guide-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.guide-dialog>p{color:#adb4c5;line-height:1.7}.guide-terms{display:grid;gap:1px;border:1px solid #ffffff20;border-radius:8px;overflow:hidden}.guide-terms div{display:grid;gap:7px;background:#10151f;padding:13px}.guide-terms strong{font-size:11px;color:#a9b1c2}.guide-terms code{overflow-wrap:anywhere;white-space:pre-wrap;color:#f0eaff}.guide-callout{margin-top:18px;padding:13px;border-radius:8px;background:#26715e33;color:#b2e6d8;line-height:1.5}.guide-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+  .library-dialog{width:min(820px,92vw);padding:28px;max-height:90vh;overflow:auto}.library-link{width:100%;border:1px solid #ffffff25;background:#242639;color:#d1c5ff;border-radius:9px;padding:13px 16px;text-align:left;margin-top:14px;font-weight:650}.library-link:hover{background:#34324c}.library-link span{float:right}
   @media(max-width:850px){.workspace-grid{grid-template-columns:1fr}.topbar{padding:0 5%}main{padding:45px 5% 25px}.review-layout{grid-template-columns:1fr;max-height:none}.outline{border-right:0;border-bottom:1px solid #ffffff14;max-height:150px}.outline-list{display:none}.document-area textarea{min-height:280px}.footer-actions>span{display:none}}@media(max-width:480px){.fields{grid-template-columns:1fr}.editor-tag{display:none}.action-card{padding:18px;gap:12px}.card-icon{width:38px;height:38px;flex-basis:38px}.modal-heading,.modal-footer{padding-left:16px;padding-right:16px}.modal-meta,.review-layout,.discard{margin-left:16px;margin-right:16px}.review-dialog{width:96vw}.intro p{line-height:1.6}}
 </style>

@@ -27,6 +27,10 @@ learning modal or guided Find and Replace, open native workspace search, request
 ask the IDE's existing reference provider for results. Document review waits
 for the developer to save or cancel and returns a compact outcome. There is no
 silent replacement, arbitrary command execution, cross-file rename or move.
+`ide_route_intent` plans a supported visual/IDE action, while
+`ide_execute_intent` dispatches it through the same user-controlled host methods.
+`ide_select_model` recommends a model from profiles supplied in the request;
+it does not verify those facts, contact a provider or run a model.
 The guided Find and Replace presents the proposed terms and waits for the user
 to choose whether to open the native search. Its MCP acknowledgement means the
 guide was requested, not that a search or replacement was completed.

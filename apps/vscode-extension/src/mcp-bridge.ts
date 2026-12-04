@@ -3,6 +3,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { intentSchema, routeIntent } from '../../../packages/capabilities/router.js';
+import { modelRouteSchema, routeModel } from '../../../packages/capabilities/model-router.js';
+
+const ROUTABLE_TOOLS = new Set(['ide_review_workspace_file', 'ide_show_learning', 'ide_guide_find_replace']);
 
 /** Host boundary is independent of the MCP transport and model provider. */
 export interface BridgeHost {
@@ -20,7 +24,20 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references', 'ide_route_intent', 'ide_execute_intent', 'ide_select_model'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply', 'model_execution'] }));
+  server.registerTool('ide_select_model', { description: 'Select among caller-supplied model profiles by explicit requirements and preference. Profile facts are not verified; no model is called and no cost or quality savings are guaranteed.', inputSchema: z.object({ request: modelRouteSchema }).strict() }, async ({ request }) => result(routeModel(request)));
+  server.registerTool('ide_route_intent', { description: 'Plan a structured DevForge intent using this host’s advertised capabilities. Planning does not open a UI or execute an action.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => result(routeIntent(request, ROUTABLE_TOOLS)));
+  server.registerTool('ide_execute_intent', { description: 'Route a structured intent to a supported DevForge visual experience. Review waits for the user; other presentations report requested. Never performs unsupported semantic edits.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => {
+    const route = routeIntent(request, ROUTABLE_TOOLS);
+    if (route.status !== 'ready') return result(route);
+    try {
+      switch (route.intent) {
+        case 'review_document': return result({ ...await host.reviewWorkspaceFile(route.arguments.path, route.arguments.workspace, route.arguments.purpose), route: route.tool });
+        case 'learn': await host.showLearning(route.arguments.interactionId); return result({ status: 'requested', route: route.tool });
+        case 'find_replace': await host.showSearchGuide(route.arguments.query, route.arguments.replacement); return result({ status: 'requested', route: route.tool });
+      }
+    } catch { return result({ status: 'error', code: 'unavailable', route: route.tool }); }
+  });
   server.registerTool('ide_show', { description: 'Bring the DevForge experience forward in the active IDE.', inputSchema: z.object({}).strict() }, async () => {
     try { await host.openExperience(); return result({ status: 'shown' }); } catch { return result({ status: 'error', code: 'host_error' }); }
   });

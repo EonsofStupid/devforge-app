@@ -25,3 +25,20 @@ Suggested result columns: revision, task, adapter, model, tokenizer, warm, input
 outputTokens, calls, responseBytes, elapsedMs, servers, exactPatch, buildPassed,
 status, environment. A future CI job can emit these after real-provider fixtures
 exist; no fake benchmark data is included here.
+
+## Human understanding and return on time
+
+Compare the same task with and without a DevForge interaction: reviewing and
+editing a plan, deciding on a proposed multi-file change once supported, and a
+guided native search. Include people with different IDE experience. Record
+task completion and correctness, active human time, waiting time, errors and
+recoveries, and whether the participant can explain the action and its undo
+path afterward. Observe keyboard and assistive-technology access separately.
+
+Pair those observations with measured model input/output tokens, tool schemas
+and calls, monetary cost when available, and end-to-end duration. Report the
+number of participants/runs, warm or cold state, failures, uncertainty and
+spread. Do not call faster UI navigation a model saving or treat lower token
+usage as an improvement when it reduces understanding or correctness. Obtain
+consent before recording interaction traces; omit source and secrets from shared
+results. These are future measurements, not results already achieved.
