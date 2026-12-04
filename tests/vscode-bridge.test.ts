@@ -13,6 +13,8 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
     async showSearchGuide(query, replacement) { guide = { query, replacement }; },
     async searchInWorkspace(query) { lastQuery = query; return { status: 'shown' }; },
     async reviewDocument() { return { status: 'cancelled', changed: false }; },
+    async reviewWorkspaceFile(filePath) { return { status: filePath === 'docs/plan.md' ? 'saved' : 'cancelled', changed: true }; },
+    async listReviewDocuments() { return { workspace: 'project', files: ['docs/plan.md'], truncated: false }; },
     async references() { return [{ uri: 'file:///fixture/a.ts', line: 1, character: 2 }]; }
   };
   const bridge = new McpBridge(host); await bridge.start();
@@ -27,6 +29,11 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
         const tools = (await client.listTools()).tools;
         assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_guide_find_replace'));
+        assert.ok(tools.some(tool => tool.name === 'ide_review_workspace_file'));
+        const listing = await client.callTool({ name: 'ide_list_review_documents', arguments: {} });
+        assert.deepEqual(listing.structuredContent, { status: 'ok', workspace: 'project', files: ['docs/plan.md'], truncated: false });
+        const document = await client.callTool({ name: 'ide_review_workspace_file', arguments: { path: 'docs/plan.md', purpose: 'Review the plan' } });
+        assert.deepEqual(document.structuredContent, { status: 'saved', changed: true });
         lastQuery = '';
         const guided = await client.callTool({ name: 'ide_guide_find_replace', arguments: { query: 'alpha', replacement: 'beta' } });
         assert.deepEqual(guided.structuredContent, { status: 'requested' });

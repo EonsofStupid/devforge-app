@@ -10,6 +10,8 @@ export interface BridgeHost {
   showLearning(interactionId: string): Promise<void>;
   showSearchGuide(query: string, replacement?: string): Promise<void>;
   reviewDocument(uri: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
+  reviewWorkspaceFile(filePath: string, workspace?: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
+  listReviewDocuments(workspace?: string): Promise<{ workspace: string; files: string[]; truncated: boolean }>;
   searchInWorkspace(query: string, replacement?: string): Promise<{ status: 'shown' }>;
   references(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
 }
@@ -18,7 +20,7 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
   server.registerTool('ide_show', { description: 'Bring the DevForge experience forward in the active IDE.', inputSchema: z.object({}).strict() }, async () => {
     try { await host.openExperience(); return result({ status: 'shown' }); } catch { return result({ status: 'error', code: 'host_error' }); }
   });
@@ -33,6 +35,12 @@ function createMcp(host: BridgeHost): McpServer {
   });
   server.registerTool('ide_review_document', { description: 'Ask the developer to review, edit, save or cancel a workspace document. Returns a compact user outcome.', inputSchema: z.object({ uri: z.string().min(1).max(4096), purpose: z.string().max(500).optional() }).strict() }, async ({ uri, purpose }) => {
     try { return result(await host.reviewDocument(uri, purpose)); } catch { return result({ status: 'error', code: 'unavailable', message: 'Document review could not be opened.' }); }
+  });
+  server.registerTool('ide_review_workspace_file', { description: 'Present an existing workspace-relative plan, ADR, or other document for the developer to review, edit and save or cancel. Omit workspace for a single-root workspace. Waits for a compact user outcome; never saves without the developer.', inputSchema: z.object({ path: z.string().min(1).max(4096), workspace: z.string().min(1).max(255).optional(), purpose: z.string().max(500).optional() }).strict() }, async ({ path, workspace, purpose }) => {
+    try { return result(await host.reviewWorkspaceFile(path, workspace, purpose)); } catch { return result({ status: 'error', code: 'unavailable', message: 'Document is unavailable or outside the selected workspace.' }); }
+  });
+  server.registerTool('ide_list_review_documents', { description: 'List up to 50 workspace-relative Markdown and text files to help select a plan or ADR. Omit workspace for a single-root workspace. Results may be truncated and respect editor file exclusions.', inputSchema: z.object({ workspace: z.string().min(1).max(255).optional() }).strict() }, async ({ workspace }) => {
+    try { return result({ status: 'ok', ...await host.listReviewDocuments(workspace) }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Workspace is unavailable or ambiguous.' }); }
   });
   server.registerTool('ide_references', { description: 'Use registered IDE language providers to find references at a zero-based UTF-16 position.', inputSchema: z.object({ uri: z.string().min(1).max(4096), line: z.number().int().min(0), character: z.number().int().min(0) }).strict() }, async ({ uri, line, character }) => {
     try { const refs = await host.references(uri, line, character); return result({ status: 'ok', locations: refs.slice(0, 100), returned: Math.min(refs.length, 100), truncated: refs.length > 100 }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Reference provider unavailable or request outside the workspace.' }); }

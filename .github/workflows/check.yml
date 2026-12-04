@@ -17,5 +17,8 @@ jobs:
       - run: npm run ide:build
       - run: npm run vscode:build
       - run: npm run vscode:package
+      - run: npm ci --prefix apps/chatgpt-app
+      - run: npm run build --prefix apps/chatgpt-app
+      - run: npm test --prefix apps/chatgpt-app
       - run: npm run gallery:build
       - run: npm run gallery:verify

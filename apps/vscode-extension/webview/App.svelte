@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Tooltip from './Tooltip.svelte';
   import LearningContent from './LearningContent.svelte';
+  import MarkdownPreview, { parsePreview } from './MarkdownPreview.svelte';
 
   type VscodeApi = { postMessage(message: object): void };
   declare function acquireVsCodeApi(): VscodeApi;
@@ -23,6 +24,8 @@
   let confirmDiscard = false;
   let reviewDialog: HTMLDialogElement;
   let editorInput: HTMLTextAreaElement;
+  let previewContainer: HTMLDivElement;
+  let reviewMode: 'read' | 'edit' = 'read';
   let learningDialog: HTMLDialogElement;
   let guideDialog: HTMLDialogElement;
   let learningId: 'did-you-know.undo' | 'did-you-know.semantic-rename' | 'knowledge-drop.find-replace' | 'knowledge-drop.review-document' = 'did-you-know.undo';
@@ -33,7 +36,8 @@
   let guideReplacement: string | undefined;
 
   $: changed = documentText !== savedText;
-  $: sections = [...documentText.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].slice(0, 100).map(match => ({ title: match[1], offset: match.index ?? 0 }));
+  $: previewBlocks = parsePreview(documentText);
+  $: sections = previewBlocks.filter(block => block.kind === 'heading').slice(0, 100).map(block => ({ title: block.text, offset: block.offset, level: block.level ?? 1 }));
 
   function send(message: object) { vscode?.postMessage(message); }
   function fileName(uri: string) {
@@ -71,14 +75,24 @@
     send({ type: 'nativeSearch', query: guideQuery, replace: guideReplacement });
     guideDialog.close();
   }
+  async function jumpTo(offset: number) {
+    if (reviewMode === 'read') {
+      await tick();
+      previewContainer?.querySelector(`[data-heading-offset="${offset}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    } else {
+      editorInput.focus(); editorInput.setSelectionRange(offset, offset);
+      const line = documentText.slice(0, offset).split('\n').length - 1;
+      const lines = Math.max(1, documentText.split('\n').length);
+      editorInput.scrollTop = Math.max(0, (editorInput.scrollHeight * line / lines) - 32);
+    }
+  }
   function jump(event: Event) {
     const value = (event.currentTarget as HTMLSelectElement).value;
     if (!value) return;
-    editorInput.focus(); editorInput.setSelectionRange(Number(value), Number(value));
-    // The browser scrolls the selection into view when the caret is moved.
+    void jumpTo(Number(value));
   }
   function handleKey(event: KeyboardEvent) {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(); }
+    if (reviewDialog?.open && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(); }
   }
   onMount(() => {
     vscode = acquireVsCodeApi();
@@ -93,7 +107,7 @@
         documentRequestId = typeof message.requestId === 'string' ? message.requestId : undefined;
         documentTitle = typeof message.title === 'string' ? message.title : fileName(message.uri);
         documentPurpose = typeof message.purpose === 'string' ? message.purpose : 'Read, edit, and save when you’re ready.';
-        confirmDiscard = false; saving = false; error = '';
+        confirmDiscard = false; saving = false; error = ''; reviewMode = 'read';
         await tick(); if (!reviewDialog.open) reviewDialog.showModal();
       } else if (message.type === 'saved' && message.uri === documentUri && Number.isInteger(message.version)) {
         documentVersion = message.version; savedText = documentText; saving = false; confirmDiscard = false;
@@ -177,8 +191,8 @@
   {#if error}<div class="notice error" role="alert">{error}</div>{/if}
   {#if status}<div class="notice success" role="status">{status}</div>{/if}
   <div class="review-layout">
-    <aside class="outline"><div class="section-label"><span>IN THIS DOCUMENT</span></div>{#if sections.length}<label class="sr-only" for="section-select">Jump to section</label><select id="section-select" on:change={jump}><option value="">Jump to a heading…</option>{#each sections as section}<option value={String(section.offset)}>{section.title}</option>{/each}</select><div class="outline-list">{#each sections as section}<button on:click={() => { editorInput.focus(); editorInput.setSelectionRange(section.offset, section.offset); }}>{section.title}</button>{/each}</div>{:else}<p>No headings yet. Add Markdown headings to make this document easier to navigate.</p>{/if}<div class="outline-tip">✦ <strong>Take your time.</strong> You can edit here and save when you’re ready.</div></aside>
-    <div class="document-area"><div class="document-bar"><span>DOCUMENT</span><span>Plain text · Markdown supported</span></div><label class="sr-only" for="document-content">Document contents</label><textarea id="document-content" bind:this={editorInput} bind:value={documentText} disabled={saving} spellcheck="false"></textarea></div>
+    <aside class="outline"><div class="section-label"><span>IN THIS DOCUMENT</span><span>{sections.length} sections</span></div>{#if sections.length}<label class="sr-only" for="section-select">Jump to section</label><select id="section-select" on:change={jump}><option value="">Jump to a heading…</option>{#each sections as section}<option value={String(section.offset)}>{section.title}</option>{/each}</select><div class="outline-list">{#each sections as section}<button class:nested={section.level > 1} on:click={() => jumpTo(section.offset)}>{section.title}</button>{/each}</div>{:else}<p>No headings yet. Add Markdown headings to make this document easier to navigate.</p>{/if}<div class="outline-tip">✦ <strong>Take your time.</strong> Switch to Edit to make changes, then save when you’re ready.</div></aside>
+    <div class="document-area"><div class="document-bar"><span>DOCUMENT</span><div class="view-switch" role="group" aria-label="Document view"><button aria-pressed={reviewMode === 'read'} on:click={() => reviewMode = 'read'}>Read</button><button aria-pressed={reviewMode === 'edit'} on:click={() => reviewMode = 'edit'}>Edit</button></div></div>{#if reviewMode === 'read'}<div class="preview-container" bind:this={previewContainer}><MarkdownPreview blocks={previewBlocks} /></div>{:else}<label class="sr-only" for="document-content">Document contents</label><textarea id="document-content" bind:this={editorInput} bind:value={documentText} disabled={saving} spellcheck="false"></textarea>{/if}</div>
   </div>
   {#if confirmDiscard}<div class="discard" role="alert">You have unsaved edits. Close again to discard them, or keep editing. <button on:click={() => confirmDiscard = false}>Keep editing</button></div>{/if}
   <div class="modal-footer"><button class="ghost-button" on:click={reviewClose}>{confirmDiscard ? 'Discard & close' : 'Close'}</button><div class="footer-actions"><span>Changes are checked against the editor before saving.</span><button class="primary-button" disabled={saving} on:click={save}>{saving ? 'Saving…' : 'Save changes'} <span>↗</span></button></div></div>
@@ -204,6 +218,7 @@
   .notice{border:1px solid #ffffff1c;padding:12px 14px;border-radius:8px;margin-bottom:15px}.notice button{float:right;background:transparent;border:0;color:inherit}.notice.error{background:#6b2e3433;color:#ffb7b5}.notice.success{background:#1b554b55;color:#a7ebd4}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   dialog{color:#edf1fa;border:1px solid #ffffff25;border-radius:16px;background:#181c29;box-shadow:0 25px 100px #000a;padding:0}dialog::backdrop{background:#050711c9;backdrop-filter:blur(4px)}.review-dialog{width:min(1150px,94vw);max-width:none;max-height:90vh;overflow:auto}.modal-heading{padding:24px 28px 16px;display:flex;justify-content:space-between;gap:20px}.modal-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.modal-heading p{margin:0;color:#a9adbf}.icon-button{font-size:21px;line-height:1}.modal-meta{margin:0 28px;padding:10px 14px;background:#10151f;border:1px solid #ffffff14;border-radius:7px;display:flex;justify-content:space-between;gap:12px;color:#a9b1c2;font-size:12px;overflow-wrap:anywhere}.modal-meta span:last-child{color:#90dec2}.modal-meta span.unsaved{color:#efc985}.review-layout{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:380px;max-height:52vh;margin:20px 28px;border:1px solid #ffffff18;border-radius:9px;overflow:hidden}.outline{background:#131722;padding:19px;overflow:auto;border-right:1px solid #ffffff14}.outline select{width:100%;background:#1d2330;color:#e8ebf4;border:1px solid #ffffff24;border-radius:5px;padding:8px}.outline-list{margin-top:12px;display:grid;gap:4px}.outline-list button{background:transparent;border:0;color:#aeb5c8;text-align:left;padding:7px;border-radius:5px}.outline-list button:hover{background:#ffffff0d;color:#fff}.outline p{color:#929bb0;line-height:1.6;font-size:12px}.outline-tip{margin-top:30px;border-top:1px solid #ffffff18;padding-top:15px;color:#a8b1c2;font-size:12px;line-height:1.6}.outline-tip strong{color:#e0d8ff}.document-area{display:flex;flex-direction:column;min-width:0}.document-bar{display:flex;justify-content:space-between;padding:12px 16px;background:#1b2030;color:#929bad;font-size:10px;letter-spacing:.08em}.document-area textarea{width:100%;flex:1;min-height:300px;resize:none;border:0;background:#10151f;color:#e9eff8;font:13px/1.8 var(--vscode-editor-font-family,monospace);padding:20px;tab-size:4}.modal-footer{padding:18px 28px 24px;border-top:1px solid #ffffff15;display:flex;justify-content:space-between;gap:12px}.footer-actions{display:flex;align-items:center;gap:14px}.footer-actions>span{font-size:11px;color:#929bad}.discard{margin:0 28px 14px;padding:10px;color:#ffd99c;background:#8e5e2533;border-radius:6px}.discard button{background:transparent;color:#fff;border:0;text-decoration:underline}
   .learning-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}
+  .outline-list button.nested{padding-left:20px;font-size:12px}.document-bar{align-items:center}.view-switch{display:flex;gap:3px;letter-spacing:normal}.view-switch button{padding:5px 12px;border:1px solid transparent;border-radius:5px;background:transparent;color:#b8bfce;font-size:12px}.view-switch button[aria-pressed="true"]{background:#423a65;color:#fff;border-color:#b1a0ed55}.preview-container{flex:1;min-height:300px;overflow:hidden}
   .inline-lesson{display:block;margin-top:15px;border:0;background:transparent;padding:0;color:#c8bbff;font-size:12px;font-weight:650;text-align:left}.inline-lesson:hover{text-decoration:underline}
   .guide-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}.guide-heading{display:flex;justify-content:space-between;gap:16px}.guide-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.guide-dialog>p{color:#adb4c5;line-height:1.7}.guide-terms{display:grid;gap:1px;border:1px solid #ffffff20;border-radius:8px;overflow:hidden}.guide-terms div{display:grid;gap:7px;background:#10151f;padding:13px}.guide-terms strong{font-size:11px;color:#a9b1c2}.guide-terms code{overflow-wrap:anywhere;white-space:pre-wrap;color:#f0eaff}.guide-callout{margin-top:18px;padding:13px;border-radius:8px;background:#26715e33;color:#b2e6d8;line-height:1.5}.guide-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
   @media(max-width:850px){.workspace-grid{grid-template-columns:1fr}.topbar{padding:0 5%}main{padding:45px 5% 25px}.review-layout{grid-template-columns:1fr;max-height:none}.outline{border-right:0;border-bottom:1px solid #ffffff14;max-height:150px}.outline-list{display:none}.document-area textarea{min-height:280px}.footer-actions>span{display:none}}@media(max-width:480px){.fields{grid-template-columns:1fr}.editor-tag{display:none}.action-card{padding:18px;gap:12px}.card-icon{width:38px;height:38px;flex-basis:38px}.modal-heading,.modal-footer{padding-left:16px;padding-right:16px}.modal-meta,.review-layout,.discard{margin-left:16px;margin-right:16px}.review-dialog{width:96vw}.intro p{line-height:1.6}}

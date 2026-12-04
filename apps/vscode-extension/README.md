@@ -3,7 +3,7 @@
 Install the VSIX in VS Code using **Extensions: Install from VSIX…**. Open a
 trusted workspace, then run **DevForge: Open Workspace** from the command
 palette. Choose a workspace document to review, edit and save; use headings
-to navigate. The search controls open VS Code's native Find and Replace with
+to navigate, read in a formatted view, switch to Edit and save. The search controls open VS Code's native Find and Replace with
 the terms filled in. Opening search does not apply a replacement.
 
 Run **DevForge: Start MCP Bridge and Copy Configuration** to start an opt-in,
@@ -13,6 +13,14 @@ Streamable HTTP. Client configuration formats differ; the copied JSON is a
 starting point, not a claim that every client accepts that exact format. The
 token is regenerated when the bridge stops and starts; copy the new config.
 Use **DevForge: Stop MCP Bridge** to stop it. Treat the copied token as a secret.
+
+For Codex, run **DevForge: Copy Codex MCP Configuration** and add the copied
+TOML entry to its configuration. For Claude Desktop, run **DevForge: Copy Claude
+Desktop MCP Configuration** and merge the copied JSON entry into Claude's local
+MCP server configuration. Restart or reload the client after updating its
+configuration. These commands start the local bridge if necessary. Keep VS Code
+open, and copy fresh configuration if the bridge restarts. The Claude connector
+uses the runtime already included with VS Code; it downloads no libraries.
 
 The current MCP tools discover capabilities, open the DevForge UI, request a
 learning modal or guided Find and Replace, open native workspace search, request a document review, and
@@ -29,5 +37,7 @@ against simultaneous external changes. The VSIX contains its Svelte UI and
 extension JavaScript; no npm install or library download is required to run it
 inside the editor.
 
-Theia compatibility and specific Codex and Claude integrations have not yet
-been verified. See the repository documentation for tests and limitations.
+Theia VSIX compatibility and actual Codex and Claude Desktop client connections
+have not yet been verified. The included connector has been tested through the
+real VS Code extension host with an MCP client. See the repository documentation
+for detailed setup, the separate experimental ChatGPT app, and limitations.

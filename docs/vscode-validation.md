@@ -26,6 +26,10 @@ dialog is modal within that webview, not an overlay over the entire workbench.
   not automated end to end.
 - The repository test suite includes real MCP SDK clients, reconnection, bearer
   authentication, origin checks and token rotation.
+- Version 0.1.2 tests a workspace-relative MCP review request and cancellation
+  in the real extension host. It also launches the generated Claude stdio
+  command with VS Code's executable and initializes through the local bridge.
+  This uses a test MCP client; it is not a test of Claude Desktop itself.
 
 ## Boundaries and next work
 

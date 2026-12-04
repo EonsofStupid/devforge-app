@@ -2,7 +2,7 @@
   "name": "devforge",
   "displayName": "DevForge",
   "description": "Visual guidance and IDE-native tools for AI-assisted development.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "publisher": "EonsofStupid",
   "repository": { "type": "git", "url": "https://github.com/EonsofStupid/devforge-app.git" },
@@ -17,6 +17,8 @@
       { "command": "devforge.reviewFile", "title": "DevForge: Review File" },
       { "command": "devforge.search", "title": "DevForge: Find and Replace" },
       { "command": "devforge.startBridge", "title": "DevForge: Start MCP Bridge and Copy Configuration" },
+      { "command": "devforge.copyClaudeConfig", "title": "DevForge: Copy Claude Desktop MCP Configuration" },
+      { "command": "devforge.copyCodexConfig", "title": "DevForge: Copy Codex MCP Configuration" },
       { "command": "devforge.stopBridge", "title": "DevForge: Stop MCP Bridge" }
     ],
     "menus": { "explorer/context": [{ "command": "devforge.reviewFile", "when": "explorerResourceIsFolder == false", "group": "navigation" }] }

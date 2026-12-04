@@ -32,10 +32,50 @@ exports.run = async function run() {
   assert.match(document.getText(), /Saved via DevForge/);
   const fs = require('node:fs/promises');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Native save persisted to disk');
+  assert.equal((await api.reviewDocument(document.uri.toString())).status, 'busy', 'An open review cannot be replaced by an agent');
+  await api.onMessage({ type: 'closeReview' });
+  const listing = await api.listReviewDocuments();
+  assert.ok(listing.files.includes('plan.md'), 'Discovers the plan in the actual workspace');
+  await assert.rejects(() => api.reviewWorkspaceFile('../plan.md'), /workspace-relative/);
+  await assert.rejects(() => api.reviewWorkspaceFile('C:\\outside.md'), /workspace-relative/);
+  const relativeReview = api.reviewWorkspaceFile('plan.md', undefined, 'Review the revised plan');
+  for (let attempt = 0; !api.pending && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(api.pending, 'Workspace-relative review waits for a local decision');
+  await api.onMessage({ type: 'closeReview' });
+  assert.equal((await relativeReview).status, 'cancelled');
   const search = await api.searchInWorkspace('Saved via DevForge', 'Updated');
   assert.equal(search.status, 'shown', 'Opens the native workspace search UI without applying changes');
   await api.bridge.start();
   const config = api.bridge.config;
+  const claudeConfig = await api.claudeDesktopConfig();
+  assert.equal(claudeConfig.mcpServers.devforge.command, process.execPath);
+  assert.equal(claudeConfig.mcpServers.devforge.env.DEVFORGE_MCP_URL, config.url);
+  assert.equal(claudeConfig.mcpServers.devforge.env.DEVFORGE_MCP_TOKEN, config.headers.Authorization.slice(7));
+  const codexConfig = await api.codexConfig();
+  assert.ok(codexConfig.includes('[mcp_servers.devforge]'));
+  assert.ok(codexConfig.includes(`url = ${JSON.stringify(config.url)}`));
+  assert.ok(codexConfig.includes(`Authorization = ${JSON.stringify(config.headers.Authorization)}`));
+  assert.ok(codexConfig.includes('tool_timeout_sec = 600'));
+  // Launch exactly the command and environment that would be copied for Claude,
+  // then run a real MCP initialize through stdio and the authenticated bridge.
+  const { spawn } = require('node:child_process');
+  const readline = require('node:readline');
+  const relay = claudeConfig.mcpServers.devforge;
+  const child = spawn(relay.command, relay.args, { env: { ...process.env, ...relay.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const lines = readline.createInterface({ input: child.stdout });
+  let timer;
+  try {
+    const reply = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Claude stdio relay initialize timed out')), 15000);
+      child.once('error', reject);
+      child.once('exit', code => reject(new Error(`Claude stdio relay exited before initialization: ${code}`)));
+      lines.once('line', line => { try { resolve(JSON.parse(line)); } catch (error) { reject(error); } });
+    });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 51, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-proxy-test', version: '1' } } }) + '\n');
+    const initialized = await reply;
+    assert.equal(initialized.id, 51);
+    assert.equal(initialized.result.serverInfo.name, 'devforge-ide');
+  } finally { clearTimeout(timer); lines.close(); child.kill(); }
   const denied = await fetch(config.url, { method: 'POST', body: '{}' });
   assert.equal(denied.status, 403, 'Bridge requires its token');
   const response = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'host-test', version: '1' } } }) });
@@ -47,6 +87,12 @@ exports.run = async function run() {
   const guideResult = await guideResponse.json();
   assert.equal(guideResult.result.structuredContent.status, 'requested', 'Guided search request reached the real extension host');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Requesting a guide does not edit the file');
+  const reviewRequest = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ide_review_workspace_file', arguments: { path: 'plan.md', purpose: 'Review the plan' } } }) });
+  for (let attempt = 0; !api.pending && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(api.pending, 'Actual MCP review request waits for the developer');
+  await api.onMessage({ type: 'closeReview' });
+  const reviewResponse = await reviewRequest;
+  assert.equal((await reviewResponse.json()).result.structuredContent.status, 'cancelled');
   api.bridge.dispose();
   console.log('PASS: VS Code activation, native reference provider, review/save and authenticated extension-host MCP');
 };

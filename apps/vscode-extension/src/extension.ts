@@ -23,6 +23,47 @@ export class DevForgeHost implements vscode.Disposable {
   private pendingGuides: { query: string; replacement?: string }[] = [];
   constructor(private readonly context: vscode.ExtensionContext) {}
 
+  private workspaceFolder(name?: string): vscode.WorkspaceFolder {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const matches = name === undefined ? folders : folders.filter(folder => folder.name === name);
+    if (matches.length !== 1 || matches[0].uri.scheme !== 'file') throw new Error('Choose an unambiguous local workspace folder.');
+    return matches[0];
+  }
+
+  private async workspaceUri(filePath: string, workspace?: string): Promise<vscode.Uri> {
+    const folder = this.workspaceFolder(workspace);
+    const parts = filePath.replace(/\\/g, '/').split('/');
+    if (!filePath || filePath.length > 4096 || filePath.includes('\0') || path.isAbsolute(filePath) || /^[a-z]:/i.test(filePath) || parts.some(part => !part || part === '.' || part === '..')) {
+      throw new Error('Choose a workspace-relative file path.');
+    }
+    const resource = vscode.Uri.joinPath(folder.uri, ...parts);
+    // This also resolves junctions and symbolic links, rejecting escapes.
+    await this.document(resource.toString());
+    return resource;
+  }
+
+  async reviewWorkspaceFile(filePath: string, workspace?: string, purpose?: string): Promise<ReviewResult> {
+    const resource = await this.workspaceUri(filePath, workspace);
+    return this.reviewDocument(resource.toString(), purpose);
+  }
+
+  async listReviewDocuments(workspace?: string): Promise<{ workspace: string; files: string[]; truncated: boolean }> {
+    const folder = this.workspaceFolder(workspace);
+    const candidates = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*.{md,mdx,txt}'), undefined, 51);
+    const base = await realpath(folder.uri.fsPath);
+    const files: string[] = [];
+    for (const candidate of candidates) {
+      try {
+        const relative = path.relative(base, await realpath(candidate.fsPath));
+        if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+        // Report the workspace path rather than exposing the resolved target.
+        files.push(path.relative(folder.uri.fsPath, candidate.fsPath).split(path.sep).join('/'));
+      } catch { /* Removed or inaccessible files are omitted. */ }
+    }
+    return { workspace: folder.name, files: files.slice(0, 50), truncated: candidates.length > 50 };
+  }
+
   private async document(uri: string): Promise<vscode.TextDocument> {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
     const resource = vscode.Uri.parse(uri, true);
@@ -71,7 +112,7 @@ export class DevForgeHost implements vscode.Disposable {
     const nonce = randomBytes(16).toString('hex');
     panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
     panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
-    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.pendingLearning = undefined; this.pendingGuides = []; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
   }
 
   async showLearning(interactionId: string): Promise<void> {
@@ -96,13 +137,33 @@ export class DevForgeHost implements vscode.Disposable {
     }
   }
 
+  /** Claude Desktop's local stdio server configuration; includes a secret. */
+  async claudeDesktopConfig(): Promise<object> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
+    await this.bridge.start();
+    const config = this.bridge.config;
+    return { mcpServers: { devforge: {
+      command: process.execPath,
+      args: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'stdio-proxy.cjs').fsPath],
+      env: { ELECTRON_RUN_AS_NODE: '1', DEVFORGE_MCP_URL: config.url, DEVFORGE_MCP_TOKEN: config.headers.Authorization.slice('Bearer '.length) }
+    } } };
+  }
+
+  /** A Codex config.toml snippet. The caller must treat it as a secret. */
+  async codexConfig(): Promise<string> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
+    await this.bridge.start();
+    const config = this.bridge.config;
+    return `[mcp_servers.devforge]\nurl = ${JSON.stringify(config.url)}\nhttp_headers = { Authorization = ${JSON.stringify(config.headers.Authorization)} }\ntool_timeout_sec = 600\n`;
+  }
+
   private post(message: unknown): void { void this.panel?.webview.postMessage(message); }
   private finish(result: ReviewResult): void {
     const pending = this.pending; if (!pending) return;
     this.pending = undefined; clearTimeout(pending.timeout); pending.resolve(result);
   }
   async reviewDocument(uri: string, purpose = ''): Promise<ReviewResult> {
-    if (this.pending || this.openingReview) return { status: 'busy', message: 'Another document is awaiting review.' };
+    if (this.current || this.pending || this.openingReview) return { status: 'busy', message: 'Another document review is open; finish or close it first.' };
     if (purpose.length > 500) throw new Error('Review purpose is too long.');
     this.openingReview = true;
     let doc: vscode.TextDocument;
@@ -131,13 +192,16 @@ export class DevForgeHost implements vscode.Disposable {
         if (this.pendingLearning) { this.post({ type: 'learning', interaction: getInteraction(this.pendingLearning) }); this.pendingLearning = undefined; }
         for (const guide of this.pendingGuides.splice(0)) this.post({ type: 'searchGuide', ...guide });
       } else if (msg.type === 'openDocument') {
-        if (this.pending) throw new Error('Finish or cancel the current review first.');
-        let uri = typeof msg.uri === 'string' ? msg.uri : undefined;
-        if (!uri) { const selected = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, openLabel: 'Review file' }); uri = selected?.[0]?.toString(); }
-        if (!uri) return;
-        const doc = await this.document(uri);
-        this.current = { uri: doc.uri.toString(), content: doc.getText(), version: doc.version, dirty: doc.isDirty };
-        this.post({ type: 'document', ...this.current });
+        if (this.current || this.pending || this.openingReview) throw new Error('Finish or close the current review first.');
+        this.openingReview = true;
+        try {
+          let uri = typeof msg.uri === 'string' ? msg.uri : undefined;
+          if (!uri) { const selected = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, openLabel: 'Review file' }); uri = selected?.[0]?.toString(); }
+          if (!uri) return;
+          const doc = await this.document(uri);
+          this.current = { uri: doc.uri.toString(), content: doc.getText(), version: doc.version, dirty: doc.isDirty };
+          this.post({ type: 'document', ...this.current });
+        } finally { this.openingReview = false; }
       } else if (msg.type === 'saveDocument') {
         if (this.saving) throw new Error('A save is already in progress.');
         if (typeof msg.uri !== 'string' || typeof msg.content !== 'string' || typeof msg.version !== 'number' || msg.content.length > MAX_TEXT || !this.current || msg.uri !== this.current.uri || msg.version !== this.current.version) throw new Error('The review is no longer current. Reopen the document.');
@@ -168,6 +232,7 @@ export class DevForgeHost implements vscode.Disposable {
         if (this.pending && msg.requestId === this.pending.id) this.finish({ status: 'cancelled' });
       } else if (msg.type === 'closeReview') {
         if (this.pending) this.finish({ status: 'cancelled' });
+        this.current = undefined;
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
@@ -190,6 +255,22 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       await bridge.start();
       await vscode.env.clipboard.writeText(JSON.stringify({ mcpServers: { devforge: { type: 'http', ...bridge.config } } }, null, 2));
       void vscode.window.showInformationMessage('DevForge MCP bridge is running. Connection configuration copied to the clipboard.');
+    }),
+    vscode.commands.registerCommand('devforge.copyClaudeConfig', async () => {
+      try {
+        await vscode.env.clipboard.writeText(JSON.stringify(await host.claudeDesktopConfig(), null, 2));
+        void vscode.window.showInformationMessage('Claude Desktop configuration copied. Treat it as a secret and restart Claude after adding it.');
+      } catch (error) {
+        void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not start the DevForge bridge.');
+      }
+    }),
+    vscode.commands.registerCommand('devforge.copyCodexConfig', async () => {
+      try {
+        await vscode.env.clipboard.writeText(await host.codexConfig());
+        void vscode.window.showInformationMessage('Codex MCP configuration copied. Treat it as a secret and restart Codex after adding it.');
+      } catch (error) {
+        void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not start the DevForge bridge.');
+      }
     }),
     vscode.commands.registerCommand('devforge.stopBridge', () => { bridge.dispose(); void vscode.window.showInformationMessage('DevForge MCP bridge stopped.'); })
   );
