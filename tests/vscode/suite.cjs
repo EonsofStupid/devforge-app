@@ -12,6 +12,8 @@ exports.run = async function run() {
   const commands = await vscode.commands.getCommands(true);
   assert.ok(commands.includes('devforge.open'), 'DevForge open command is registered');
   assert.ok(commands.includes('devforge.reviewFile'), 'DevForge document review command is registered');
+  assert.ok(commands.includes('devforge.standaloneGuide'), 'Standalone guide command is registered');
+  assert.ok(extension.packageJSON.contributes.keybindings.some(binding => binding.command === 'devforge.standaloneGuide' && binding.key === 'ctrl+shift+q'), 'The package declares the requested Windows shortcut');
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'plan.md')));
   await vscode.window.showTextDocument(document);
   assert.match(document.getText(), /Original content/);

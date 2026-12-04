@@ -2,7 +2,7 @@
   "name": "devforge",
   "displayName": "DevForge",
   "description": "Visual guidance and IDE-native tools for AI-assisted development.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "publisher": "EonsofStupid",
   "repository": { "type": "git", "url": "https://github.com/EonsofStupid/devforge-app.git" },
@@ -10,7 +10,7 @@
   "engines": { "vscode": "^1.95.0" },
   "categories": ["Other", "Education"],
   "main": "./dist/extension.cjs",
-  "activationEvents": ["onCommand:devforge.open", "onCommand:devforge.reviewFile", "onCommand:devforge.search", "onCommand:devforge.startBridge"],
+  "activationEvents": ["onCommand:devforge.open", "onCommand:devforge.reviewFile", "onCommand:devforge.search", "onCommand:devforge.standaloneGuide", "onCommand:devforge.startBridge"],
   "contributes": {
     "commands": [
       { "command": "devforge.open", "title": "DevForge: Open Workspace" },
@@ -22,7 +22,8 @@
       { "command": "devforge.copyCodexConfig", "title": "DevForge: Copy Codex MCP Configuration" },
       { "command": "devforge.stopBridge", "title": "DevForge: Stop MCP Bridge" }
     ],
-    "menus": { "explorer/context": [{ "command": "devforge.reviewFile", "when": "explorerResourceIsFolder == false", "group": "navigation" }] }
+    "menus": { "explorer/context": [{ "command": "devforge.reviewFile", "when": "explorerResourceIsFolder == false", "group": "navigation" }] },
+    "keybindings": [{ "command": "devforge.standaloneGuide", "key": "ctrl+shift+q" }]
   },
   "files": ["dist/**", "README.md", "LICENSE", "THIRD_PARTY_NOTICES"]
 }

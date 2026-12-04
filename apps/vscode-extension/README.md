@@ -35,7 +35,8 @@ The guided Find and Replace presents the proposed terms and waits for the user
 to choose whether to open the native search. Its MCP acknowledgement means the
 guide was requested, not that a search or replacement was completed.
 
-On Windows with Edge or Chrome, **DevForge: Open Standalone Search Guide** opens
+On Windows with Edge or Chrome, press **Ctrl+Shift+Q** to open the standalone
+search guide directly, or run **DevForge: Open Standalone Search Guide**. It opens
 a separate browser-app window. `ui_start_guidance` requests that same guided
 experience over MCP and returns a request ID; `ui_guidance_status` reports its
 state and eventual outcome. The standalone window is a first portable surface,
