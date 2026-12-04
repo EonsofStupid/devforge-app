@@ -2,8 +2,11 @@ import * as vscode from 'vscode';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
+import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { getInteraction, interactionIds, type InteractionId } from '../../../packages/interaction/catalog.js';
 import { McpBridge } from './mcp-bridge.js';
+import { StandaloneGuidance } from './standalone.js';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string };
@@ -13,6 +16,7 @@ const MAX_TEXT = 1_000_000;
 /** VS Code host boundary: only host-provided, workspace-scoped operations. */
 export class DevForgeHost implements vscode.Disposable {
   readonly bridge = new McpBridge(this);
+  readonly standalone: StandaloneGuidance;
   private panel?: vscode.WebviewPanel;
   private current?: DocumentState;
   private pending?: Pending;
@@ -21,7 +25,24 @@ export class DevForgeHost implements vscode.Disposable {
   private ready = false;
   private pendingLearning?: InteractionId;
   private pendingGuides: { query: string; replacement?: string }[] = [];
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(private readonly context: vscode.ExtensionContext) {
+    this.standalone = new StandaloneGuidance(vscode.Uri.joinPath(context.extensionUri, 'dist', 'standalone').fsPath, async url => {
+      if (process.platform !== 'win32') throw new Error('Standalone window launching is currently supported on Windows only.');
+      const candidates = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter((item): item is string => !!item)
+        .flatMap(base => [path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'), path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe')]);
+      const browser = candidates.find(candidate => existsSync(candidate));
+      if (!browser) throw new Error('Microsoft Edge or Google Chrome is required for the standalone window.');
+      const child = spawn(browser, [`--app=${url}`, '--new-window', '--no-first-run'], { detached: true, stdio: 'ignore', windowsHide: false });
+      await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      child.unref();
+    }, (query, replacement) => this.searchInWorkspace(query, replacement));
+  }
+
+  async startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
+    return this.standalone.request(query, replacement);
+  }
+  standaloneGuideStatus(requestId: string): Record<string, unknown> { return this.standalone.status(requestId); }
 
   private workspaceFolder(name?: string): vscode.WorkspaceFolder {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
@@ -236,7 +257,7 @@ export class DevForgeHost implements vscode.Disposable {
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
-  dispose(): void { this.bridge.dispose(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+  dispose(): void { this.standalone.dispose(); this.bridge.dispose(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
 }
 
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
@@ -250,6 +271,12 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       await host.reviewDocument(target.toString());
     }),
     vscode.commands.registerCommand('devforge.search', () => host.openExperience()),
+    vscode.commands.registerCommand('devforge.standaloneGuide', async () => {
+      const query = await vscode.window.showInputBox({ prompt: 'Text to find in the workspace', ignoreFocusOut: true });
+      if (!query) return;
+      const outcome = await host.startStandaloneGuide(query);
+      if ('status' in outcome && outcome.status === 'error') void vscode.window.showWarningMessage('Could not open the DevForge standalone window.');
+    }),
     vscode.commands.registerCommand('devforge.startBridge', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before starting the DevForge bridge.'); return; }
       await bridge.start();

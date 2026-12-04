@@ -8,6 +8,8 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
   let lastQuery = '';
   let guide: { query: string; replacement?: string } | undefined;
   const host: BridgeHost = {
+    async startStandaloneGuide() { return { requestId: '36bd17da-8167-490c-9ce1-cb048fbda8ad', status: 'accepted' }; },
+    standaloneGuideStatus(requestId) { return { requestId, status: 'active' }; },
     async openExperience() {},
     async showLearning() {},
     async showSearchGuide(query, replacement) { guide = { query, replacement }; },

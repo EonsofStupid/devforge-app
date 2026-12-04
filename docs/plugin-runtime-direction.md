@@ -1,5 +1,10 @@
 # Plugin and runtime direction
 
+DevForge's target is a separate, reusable interaction component with its own
+signal and experience lifecycle. The VS Code extension is one host and engine
+adapter, not the product boundary. See [interaction fabric](interaction-fabric.md)
+for the component boundaries, guided workflow and current host limitations.
+
 DevForge should meet developers in a familiar IDE, let an AI invoke native
 capabilities through MCP, and bring clear, interactive guidance to the foreground.
 The user can review and edit a plan or ADR, navigate a series of files or

@@ -30,6 +30,12 @@ dialog is modal within that webview, not an overlay over the entire workbench.
   in the real extension host. It also launches the generated Claude stdio
   command with VS Code's executable and initializes through the local bridge.
   This uses a test MCP client; it is not a test of Claude Desktop itself.
+- Version 0.1.4 tests a standalone guided-search signal through the real VS Code
+  extension host and MCP endpoint. Simulated local UI events invoke the real
+  native search command and the correlated outcome is read over MCP. Separately,
+  a real browser exercised the standalone page against a local test host through
+  all three steps. The actual browser-app launch and the browser-to-real-VS-Code
+  click path were not automated together.
 
 ## Boundaries and next work
 

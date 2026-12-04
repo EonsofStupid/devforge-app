@@ -17,6 +17,8 @@ await run(process.execPath, [join(extension, 'build-webview.mjs')]);
 await build({ entryPoints: [join(extension, 'src/extension.ts')], outfile: join(dist, 'extension.cjs'),
   bundle: true, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'], legalComments: 'none' });
 await copyFile(join(extension, 'src/stdio-proxy.cjs'), join(dist, 'stdio-proxy.cjs'));
+await mkdir(join(dist, 'standalone'), { recursive: true });
+for (const file of ['index.html', 'app.js', 'app.css']) await copyFile(join(root, 'apps', 'standalone-ui', file), join(dist, 'standalone', file));
 await copyFile(join(root, 'LICENSE'), join(extension, 'LICENSE'));
 const files = [
   ['Svelte', 'node_modules/svelte/LICENSE.md'], ['Zod', 'node_modules/zod/LICENSE'],

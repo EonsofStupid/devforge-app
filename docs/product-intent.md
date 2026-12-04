@@ -7,6 +7,13 @@ IDE actions need a clear foreground experience with straightforward navigation,
 editing and decisions. The assistant reasons about the goal; DevForge should
 route an explicit intent to existing IDE capabilities and the right interaction.
 
+DevForge's target is a separate interaction component and experience library:
+the assistant emits a bounded signal, the fabric controls a guided experience,
+and host adapters present it and execute supported deterministic actions. VS
+Code can be an engine and surface; it is not the definition of the product.
+See [interaction fabric](interaction-fabric.md) for the architecture and what
+has and has not been verified.
+
 The same interaction vocabulary should work with different model providers and
 IDE hosts. A host adapter is responsible for using the surfaces and operations
 that host actually supports. The intended result is better return on the

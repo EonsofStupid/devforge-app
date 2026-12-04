@@ -10,6 +10,8 @@ const ROUTABLE_TOOLS = new Set(['ide_review_workspace_file', 'ide_show_learning'
 
 /** Host boundary is independent of the MCP transport and model provider. */
 export interface BridgeHost {
+  startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>>;
+  standaloneGuideStatus(requestId: string): Record<string, unknown>;
   openExperience(): Promise<void>;
   showLearning(interactionId: string): Promise<void>;
   showSearchGuide(query: string, replacement?: string): Promise<void>;
@@ -24,7 +26,11 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references', 'ide_route_intent', 'ide_execute_intent', 'ide_select_model'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply', 'model_execution'] }));
+  server.registerTool('ui_start_guidance', { description: 'Request a separate local guided Find and Replace window. Returns a requestId and accepted/queued status; use ui_guidance_status for the actual outcome. No replacement is applied.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
+    try { return result(await host.startStandaloneGuide(query, replacement)); } catch { return result({ status: 'error', code: 'unavailable' }); }
+  });
+  server.registerTool('ui_guidance_status', { description: 'Get the compact, correlated status of a standalone guided experience. Completed means the user finished the guide, not that files were changed.', inputSchema: z.object({ requestId: z.string().uuid() }).strict() }, async ({ requestId }) => result(host.standaloneGuideStatus(requestId)));
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ui_start_guidance', 'ui_guidance_status', 'ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references', 'ide_route_intent', 'ide_execute_intent', 'ide_select_model'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply', 'model_execution'] }));
   server.registerTool('ide_select_model', { description: 'Select among caller-supplied model profiles by explicit requirements and preference. Profile facts are not verified; no model is called and no cost or quality savings are guaranteed.', inputSchema: z.object({ request: modelRouteSchema }).strict() }, async ({ request }) => result(routeModel(request)));
   server.registerTool('ide_route_intent', { description: 'Plan a structured DevForge intent using this host’s advertised capabilities. Planning does not open a UI or execute an action.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => result(routeIntent(request, ROUTABLE_TOOLS)));
   server.registerTool('ide_execute_intent', { description: 'Route a structured intent to a supported DevForge visual experience. Review waits for the user; other presentations report requested. Never performs unsupported semantic edits.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => {

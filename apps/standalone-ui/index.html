@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevForge Guide</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <main class="window">
+    <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><span class="badge">YOUR GUIDE</span></header>
+    <section id="waiting" class="waiting"><span class="spark" aria-hidden="true">✦</span><h1>Ready when you are.</h1><p>When an assistant requests a supported guide, it will appear here.</p></section>
+    <section id="guide" class="guide" hidden aria-labelledby="guide-title">
+      <div class="eyebrow"><span aria-hidden="true"></span> GUIDED IDE ACTION</div>
+      <h1 id="guide-title">Find and replace, together.</h1>
+      <p class="lede">Follow along at your own pace. You stay in control of changes to your files.</p>
+      <div class="progress" role="group" aria-label="Guide progress"><span id="progress-1">1 <b>Understand</b></span><i></i><span id="progress-2">2 <b>Open search</b></span><i></i><span id="progress-3">3 <b>Review</b></span></div>
+      <div class="content-card">
+        <div class="section-label" id="section-label">STEP 1 OF 3</div>
+        <h2 id="step-title">Start with the exact text</h2>
+        <p id="step-description"></p>
+        <div class="terms"><div><span>FIND</span><code id="query"></code></div><div id="replacement-row"><span>REPLACE WITH</span><code id="replacement"></code></div></div>
+        <div class="callout"><span aria-hidden="true">✦</span><p id="callout"></p></div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <footer class="actions"><button id="cancel" class="ghost" type="button">Cancel guide</button><div><button id="back" class="ghost" type="button">← Back</button><button id="next" class="primary" type="button">Next <span aria-hidden="true">→</span></button></div></footer>
+    </section>
+    <footer class="foot"><span>DEVFORGE</span><span id="queue"></span></footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

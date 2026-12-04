@@ -35,6 +35,13 @@ The guided Find and Replace presents the proposed terms and waits for the user
 to choose whether to open the native search. Its MCP acknowledgement means the
 guide was requested, not that a search or replacement was completed.
 
+On Windows with Edge or Chrome, **DevForge: Open Standalone Search Guide** opens
+a separate browser-app window. `ui_start_guidance` requests that same guided
+experience over MCP and returns a request ID; `ui_guidance_status` reports its
+state and eventual outcome. The standalone window is a first portable surface,
+served by the running VS Code extension, and is not always-on-top. Its native
+search button opens VS Code search; it does not apply a replacement.
+
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
 against simultaneous external changes. The VSIX contains its Svelte UI and
