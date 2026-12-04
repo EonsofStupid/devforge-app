@@ -43,6 +43,10 @@ exports.run = async function run() {
   const toolResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ide_show_learning', arguments: { interactionId: 'did-you-know.undo' } } }) });
   const toolResult = await toolResponse.json();
   assert.equal(toolResult.result.structuredContent.status, 'requested', 'Learning request reached the real extension host');
+  const guideResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ide_guide_find_replace', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
+  const guideResult = await guideResponse.json();
+  assert.equal(guideResult.result.structuredContent.status, 'requested', 'Guided search request reached the real extension host');
+  assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Requesting a guide does not edit the file');
   api.bridge.dispose();
   console.log('PASS: VS Code activation, native reference provider, review/save and authenticated extension-host MCP');
 };

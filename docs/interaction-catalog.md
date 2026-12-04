@@ -41,12 +41,14 @@ without the associated anchor, the request reports unsupported. Guided-event
 entries also report unsupported, rather than pretending to run an IDE action.
 The independent gallery demonstrates the same shared renderer without an IDE.
 
-The catalog examples describe existing concepts and product goals. They are not
-evidence that guided search, workspace-wide replace, a
-VS Code extension, real Codex/Claude connection or A2UI renderer exists. In
-particular, the current Theia literal replacement operates on one loaded file;
-workspace-wide search and replacement remain future work. The semantic rename
-factoid applies only where a suitable provider is installed.
+The VS Code extension also renders the DidYouKnow and KnowledgeDrop entries;
+its `ide_show_learning` MCP tool acknowledges the request without reporting
+whether the user completed it. It opens native workspace search with supplied
+terms, but does not apply a workspace-wide replacement. The current Theia
+literal replacement operates on one loaded file. Codex/Claude connections and
+an A2UI renderer remain unverified; the semantic rename factoid applies only
+where a suitable provider is installed. See the [golden patterns](golden-interaction-patterns.md)
+for concrete examples and host-specific boundaries.
 
 ## A2UI direction
 

@@ -20,6 +20,7 @@ export class DevForgeHost implements vscode.Disposable {
   private openingReview = false;
   private ready = false;
   private pendingLearning?: InteractionId;
+  private pendingGuides: { query: string; replacement?: string }[] = [];
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   private async document(uri: string): Promise<vscode.TextDocument> {
@@ -70,7 +71,7 @@ export class DevForgeHost implements vscode.Disposable {
     const nonce = randomBytes(16).toString('hex');
     panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
     panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
-    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.pendingLearning = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.pendingLearning = undefined; this.pendingGuides = []; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
   }
 
   async showLearning(interactionId: string): Promise<void> {
@@ -80,6 +81,19 @@ export class DevForgeHost implements vscode.Disposable {
     await this.openExperience();
     if (this.ready) this.post({ type: 'learning', interaction: entry });
     else this.pendingLearning = entry.id;
+  }
+
+  /** Ask the developer to open a native search; this never executes a replacement. */
+  async showSearchGuide(query: string, replacement?: string): Promise<void> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
+    if (!query || query.length > 1000 || (replacement?.length ?? 0) > 1000) throw new Error('Invalid search guide.');
+    await this.openExperience();
+    const guide = { query, replacement };
+    if (this.ready) this.post({ type: 'searchGuide', ...guide });
+    else {
+      if (this.pendingGuides.length >= 16) throw new Error('Too many guides are waiting for the interface.');
+      this.pendingGuides.push(guide);
+    }
   }
 
   private post(message: unknown): void { void this.panel?.webview.postMessage(message); }
@@ -115,6 +129,7 @@ export class DevForgeHost implements vscode.Disposable {
         this.post({ type: 'capabilities', workspaceName: vscode.workspace.name ?? 'No workspace', editorName: vscode.env.appName });
         if (this.current) this.post({ type: 'document', ...this.current });
         if (this.pendingLearning) { this.post({ type: 'learning', interaction: getInteraction(this.pendingLearning) }); this.pendingLearning = undefined; }
+        for (const guide of this.pendingGuides.splice(0)) this.post({ type: 'searchGuide', ...guide });
       } else if (msg.type === 'openDocument') {
         if (this.pending) throw new Error('Finish or cancel the current review first.');
         let uri = typeof msg.uri === 'string' ? msg.uri : undefined;

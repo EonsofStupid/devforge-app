@@ -53,9 +53,10 @@ being network URLs that the app loads. Agent-supplied content stays data.
 
 An already-built artifact is distinct from a source checkout. Today `npm ci`
 resolves and downloads dependencies to **build** the current project; this is
-not an offline installer. A future VS Code `.vsix` or standalone distribution
-must include its bundled code, assets, required notices and any platform-specific
-bridge/runtime binaries, with only explicitly documented host prerequisites.
+not an offline installer. The VS Code `.vsix` bundles its UI, host code and
+notices; it needs VS Code as its host. Any future standalone distribution must
+include its required assets and platform-specific runtime, with documented
+host prerequisites.
 The editor's extension API is normally supplied by the editor. Building a release
 can use a controlled registry or pre-seeded cache; installing or running an
 already-built offline artifact should not need to download packages.
@@ -64,6 +65,7 @@ To substantiate a release: build from the lockfile; inspect the manifest and
 licenses; install the built artifact into clean target editor profiles; deny
 network access; exercise each example and local bridge; inspect attempted
 requests and ensure failures are explicit. Repeat for each supported operating
-system and editor host. Do not claim a self-contained VSIX or Theia install until
-those tests exist. See [VS Code extension bundling](https://code.visualstudio.com/api/working-with-extensions/bundling-extension)
+system and editor host. The current VSIX has been installed and exercised in an
+isolated VS Code profile, but a network-denied installation/run and every host
+have not been verified. See [VS Code extension bundling](https://code.visualstudio.com/api/working-with-extensions/bundling-extension)
 and [webview security](https://code.visualstudio.com/api/extension-guides/webview).

@@ -1,0 +1,161 @@
+# Golden interaction patterns
+
+These are the first concrete patterns for DevForge's visual layer. They are
+product requirements and examples for implementation, not a claim that every
+host already supports every behavior. The AI requests an intent through a
+bounded interface; the IDE adapter owns presentation, permissions and the
+native operation. A visible request is never evidence that an edit occurred.
+
+The existing VS Code extension renders in an editor webview. Its modal dialogs
+are foregrounded **inside that webview**, not over the entire VS Code workbench.
+Theia has a separate native adapter. Test compatibility separately for each host.
+
+## Shared rules
+
+- Author each experience once as bounded, typed, plain-text data with stable
+  IDs. Resolve anchors and actions from host-owned allowlists; never execute
+  model-supplied scripts, selectors, HTML, or arbitrary commands.
+- Show the purpose and available actions clearly. Make interactions usable by
+  keyboard, identify controls for assistive technology, and preserve focus and
+  the developer's work when a surface opens or closes.
+- Report what happened: a request to show, a user decision, a saved document,
+  and an applied edit are separate outcomes. Return compact status and IDs;
+  fetch document contents separately when needed.
+- Delegate IDE work to real host services. Search results are not replacements;
+  a language-provider proposal is not a completed rename. Unsupported or
+  unavailable operations must say so.
+- Package the component code, data and dependencies in the extension. Running
+  the installed VSIX must not depend on fetching a UI framework at runtime.
+- Keep protocol and presentation independent of a particular model provider.
+  The current catalog is DevForge's own contract, not an A2UI wire protocol.
+
+## 1. Contextual tooltip: explain the current control
+
+**Example:** Explain that a preview shows a proposed change and has not yet
+modified the file. Attach the explanation to a host-registered preview control,
+not an element selected by the caller.
+
+**Expected interaction:** Open on focus or pointer interaction, stay visible
+while the user reads or moves focus into it, close with Escape or dismissal, and
+return focus appropriately. If the anchor is absent, report unsupported or use
+an explicit accessible fallback. Opening help never applies an operation.
+
+**Present:** `tooltip.preview` and `tooltip.change-status` are catalog entries;
+the Theia review dialog attaches them to its own controls. The VS Code webview
+has a reusable tooltip component on the document review and search cards. It
+opens by hover, focus, or click and supports Escape; these are local examples,
+not agent-addressable catalog anchors.
+
+## 2. DidYouKnow: one small fact
+
+**Example:** `did-you-know.undo` explains that editor Undo and saving are
+separate. The user can dismiss the foreground modal without changing files.
+
+**Expected interaction:** Keep the fact brief, identify its context, and offer a
+clear close action. A fact about a language feature must explain that provider
+support varies. If invoked by an agent, distinguish the request to show it from
+the user actually reading or dismissing it.
+
+**Present:** VS Code supports catalog IDs `did-you-know.undo` and
+`did-you-know.semantic-rename` through its UI and `ide_show_learning`. The MCP
+result is `requested`, not a completion or dismissal receipt. Theia's separate
+learning tool has its own lifecycle.
+
+## 3. KnowledgeDrop: a short, navigable lesson
+
+**Example:** `knowledge-drop.find-replace` teaches the stages Find, Review and
+Apply; `knowledge-drop.review-document` teaches Navigate, Edit and Save.
+
+**Expected interaction:** Present one step at a time with progress, Back, Next
+and close controls. State whether a step explains an action or performs it.
+Opening a lesson does not itself perform a search, replacement, or save.
+
+**Present:** Both examples are packaged in the VS Code webview and can be
+requested through `ide_show_learning`. Navigation is local UI state; the MCP
+caller receives a request acknowledgement rather than a step-by-step transcript.
+
+## 4. Guided native action: search and replace
+
+**Example:** The AI requests a literal workspace search for `oldName`, optionally
+preparing `newName` as replacement. DevForge brings up the IDE's native search
+view so the person can inspect matches and decide what to do next.
+
+```json
+{"name":"ide_guide_find_replace","arguments":{"query":"oldName","replacement":"newName"}}
+```
+
+**Expected interaction:** Identify scope and terms, show the actual IDE
+operation, explain the next user choice, and distinguish opening search from
+search completion and replacement. Future guided steps may highlight
+host-owned surfaces, but must use supported APIs, not simulated keystrokes or
+claims that an unseen action ran.
+
+**Present:** `ide_guide_find_replace` requests a foreground guide containing
+the supplied terms, returning `{"status":"requested"}`. The developer can
+choose to open the native search; a request is not confirmation that the guide
+was viewed or acted on. The separate `ide_find_replace` tool directly invokes
+`workbench.action.findInFiles` with literal, case-sensitive search and returns
+`{"status":"shown"}`. Neither tool applies replacement or reports match counts.
+A walkthrough over native workbench controls and action completion signals
+remain future work.
+
+## 5. Review a plan or ADR: one document, real save
+
+**Example:** An AI asks a developer to review an existing workspace plan.
+The foreground review provides a heading outline, editable document and Save
+and Close controls. The developer can change wording and save it or cancel.
+
+```json
+{"name":"ide_review_document","arguments":{"uri":"file:///absolute/workspace/plan.md","purpose":"Review the implementation plan"}}
+```
+
+**Expected interaction:** Display the actual workspace file, keep unsaved
+changes visible, confirm discard, check current source state before saving,
+and send a compact result that says whether it was saved and changed. A caller
+can read the updated file separately. A stale file must not be silently
+overwritten.
+
+**Present:** The VS Code extension implements single-document review with
+Markdown heading navigation, editing, save, cancellation, workspace checks,
+and best-effort version/content checks. The precheck is not an atomic lock
+against an external writer. A pending MCP request waits for the local decision
+or timeout.
+
+## 6. Review several files or questions: deliberate progression
+
+**Example:** An AI presents three proposed file changes. The developer views
+one file at a time, navigates Previous/Next, and can decide on each change or
+choose a clearly labeled group decision. The result reports each file's real
+outcome, including rejected, stale, or failed items.
+
+**Expected interaction:** Retain per-item state, make remaining work visible,
+avoid losing unsaved edits while navigating, and recheck versions immediately
+before any approved action. Group approval must still report partial failure;
+it cannot turn a partial result into success.
+
+**Present:** This is a product pattern, not an implemented VS Code workflow.
+The current extension reviews one document at a time; its `busy` result prevents
+parallel review requests. No multi-file approval or batch apply is provided.
+
+## 7. Agent-to-UI events and replies
+
+The existing catalog's `interaction.show`, `interaction.dismiss`, and
+`interaction.response` types describe bounded, correlated DevForge events.
+They are not all wired as a generic VS Code transport. The working VS Code MCP
+entry points use their explicit tool schemas and host messages instead. For
+example, calling `ide_show_learning` with
+`{"interactionId":"knowledge-drop.find-replace"}` returns `requested`.
+
+A future reusable event lifecycle should distinguish requested, shown,
+completed, dismissed, cancelled, unsupported and failed; associate replies
+with the original request; define queue/timeout/disposal behavior; and never
+accept an agent assertion as a local user decision. A2UI compatibility requires
+an explicitly versioned adapter and interoperability tests before it is claimed.
+
+## Acceptance for each new pattern
+
+Add a real example, a discoverable supported capability, a host-owned renderer
+or explicit unsupported response, and meaningful tests for the UI, actual host
+operation, user choice, cancellation, errors and compact outcome. Validate the
+packaged extension in an editor host. Document remaining host and client gaps;
+measure token usage and latency before making efficiency claims.

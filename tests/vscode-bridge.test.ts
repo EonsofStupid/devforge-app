@@ -6,9 +6,11 @@ import { McpBridge, type BridgeHost } from '../apps/vscode-extension/src/mcp-bri
 
 test('local bridge accepts real MCP clients, rejects unauthenticated access, and supports reconnects', async () => {
   let lastQuery = '';
+  let guide: { query: string; replacement?: string } | undefined;
   const host: BridgeHost = {
     async openExperience() {},
     async showLearning() {},
+    async showSearchGuide(query, replacement) { guide = { query, replacement }; },
     async searchInWorkspace(query) { lastQuery = query; return { status: 'shown' }; },
     async reviewDocument() { return { status: 'cancelled', changed: false }; },
     async references() { return [{ uri: 'file:///fixture/a.ts', line: 1, character: 2 }]; }
@@ -24,6 +26,12 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
         await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } }));
         const tools = (await client.listTools()).tools;
         assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
+        assert.ok(tools.some(tool => tool.name === 'ide_guide_find_replace'));
+        lastQuery = '';
+        const guided = await client.callTool({ name: 'ide_guide_find_replace', arguments: { query: 'alpha', replacement: 'beta' } });
+        assert.deepEqual(guided.structuredContent, { status: 'requested' });
+        assert.deepEqual(guide, { query: 'alpha', replacement: 'beta' });
+        assert.equal(lastQuery, '', 'Requesting a guide does not open or execute a search');
         const response = await client.callTool({ name: 'ide_find_replace', arguments: { query: 'alpha', replacement: 'beta' } });
         assert.equal((response.structuredContent as { status: string }).status, 'shown');
         assert.equal(lastQuery, 'alpha');

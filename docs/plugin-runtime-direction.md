@@ -16,17 +16,17 @@ include whether the user changed anything, with content requested only when need
 3. **Shared contract:** versioned, bounded data for capabilities, guided steps,
    documents, user decisions and outcomes. The AI requests an intent; each host
    reports actual success, failure or unsupported status.
-4. **Visual components:** a possible Svelte-based renderer for guided workflows,
+4. **Visual components:** a Svelte-based renderer for initial learning and review,
    document review, help and changes, backed by a host-controlled component
    catalog. Svelte is a UI framework, not the process fabric or MCP transport.
-5. **Adapters:** a VS Code extension is the leading adoption candidate; Theia
+5. **Adapters:** the VS Code extension and native Theia adapter; Theia
    can host compatible VS Code extensions or supply a native adapter where its
    APIs differ. No cross-host compatibility is claimed without runtime tests.
 
-This is a direction for evaluation, not a declaration that the existing
-repository is already a VS Code extension, Svelte app, A2UI renderer or
-working Codex/Claude integration. Those integrations require end-to-end tests
-with each client and environment. Some clients may support MCP differently.
+The VS Code extension and bundled Svelte UI now exist, with the tested scope in
+[VS Code validation](vscode-validation.md). A2UI and specific Codex/Claude
+client integrations require separate end-to-end tests; clients may support MCP
+differently.
 
 During local testing, after one client disconnected, a second new MCP session
 received an HTTP 500 because the Theia server reported it was already connected
@@ -60,17 +60,16 @@ distribution. Theia's native extension system can provide its own workbench
 dialog. Preserve the same intent and component design while acknowledging each
 host's real UI capabilities.
 
-Use a small Svelte component bundle and the host message channel if prototyping
-this renderer; do not require SvelteKit, an additional web server or a separate
-framework runtime just to draw the UI. Validate messages on both sides; do not
-interpolate untrusted content into executable HTML. The choice remains a design
-proposal until integrated, licensed, tested and compared against existing host
-UI components for accessibility and usability.
+The VS Code extension bundles Svelte components and uses the host message
+channel; it does not require SvelteKit or an additional web server to draw the
+UI. Validate messages on both sides; do not interpolate untrusted content into
+executable HTML. Accessibility, usability and behavior across hosts still need
+broader testing.
 
 ## Next validation gates
 
-- Prove a VS Code extension and external MCP client can discover one specific
-  workspace, open a real review and receive a compact, correlated outcome.
+- Verify specific external MCP clients can connect to the VS Code bridge and
+  receive the outcome of a real review in the intended workspace.
 - Verify native search/replace, document versions, saves, conflicts and undo in
   a real VS Code-derived host; test the same extension on Theia separately.
 - Evaluate the Svelte component bundle in a webview and Theia host, including

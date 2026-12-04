@@ -17,6 +17,13 @@ dialog is modal within that webview, not an overlay over the entire workbench.
 - The compiled Svelte interface was also exercised in a local browser harness
   with a simulated editor API. This covers its modal and edit interactions,
   but is not an end-to-end test of an actual webview message round trip.
+- For version 0.1.1, the browser harness exercised the contextual tooltip,
+  KnowledgeDrop step navigation, and a simulated host-triggered guided-search
+  dialog. Its Open native search button sent the expected terms to the mocked
+  editor API. The installed VS Code host separately tested the MCP request,
+  verified that requesting guidance did not edit the file, and invoked native
+  workspace search. The full MCP-to-real-webview-to-native-search sequence was
+  not automated end to end.
 - The repository test suite includes real MCP SDK clients, reconnection, bearer
   authentication, origin checks and token rotation.
 

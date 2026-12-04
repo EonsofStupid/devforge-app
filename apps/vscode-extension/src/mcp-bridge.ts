@@ -8,6 +8,7 @@ import { z } from 'zod';
 export interface BridgeHost {
   openExperience(): Promise<void>;
   showLearning(interactionId: string): Promise<void>;
+  showSearchGuide(query: string, replacement?: string): Promise<void>;
   reviewDocument(uri: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
   searchInWorkspace(query: string, replacement?: string): Promise<{ status: 'shown' }>;
   references(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
@@ -17,7 +18,7 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_find_replace', 'ide_review_document', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
   server.registerTool('ide_show', { description: 'Bring the DevForge experience forward in the active IDE.', inputSchema: z.object({}).strict() }, async () => {
     try { await host.openExperience(); return result({ status: 'shown' }); } catch { return result({ status: 'error', code: 'host_error' }); }
   });
@@ -26,6 +27,9 @@ function createMcp(host: BridgeHost): McpServer {
   });
   server.registerTool('ide_find_replace', { description: 'Open the real IDE workspace search with a literal query and optional replacement. Returns shown, not applied.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
     try { return result(await host.searchInWorkspace(query, replacement)); } catch { return result({ status: 'error', code: 'unavailable', message: 'The IDE could not open workspace search.' }); }
+  });
+  server.registerTool('ide_guide_find_replace', { description: 'Present a guided Find and Replace example to the developer. They choose whether to open native search; this request does not replace text or confirm completion.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
+    try { await host.showSearchGuide(query, replacement); return result({ status: 'requested' }); } catch { return result({ status: 'error', code: 'unavailable', message: 'The search guide could not be presented.' }); }
   });
   server.registerTool('ide_review_document', { description: 'Ask the developer to review, edit, save or cancel a workspace document. Returns a compact user outcome.', inputSchema: z.object({ uri: z.string().min(1).max(4096), purpose: z.string().max(500).optional() }).strict() }, async ({ uri, purpose }) => {
     try { return result(await host.reviewDocument(uri, purpose)); } catch { return result({ status: 'error', code: 'unavailable', message: 'Document review could not be opened.' }); }

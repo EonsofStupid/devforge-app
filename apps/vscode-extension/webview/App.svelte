@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { getInteraction } from '../../../packages/interaction/catalog.js';
+  import Tooltip from './Tooltip.svelte';
+  import LearningContent from './LearningContent.svelte';
 
   type VscodeApi = { postMessage(message: object): void };
   declare function acquireVsCodeApi(): VscodeApi;
@@ -23,14 +24,16 @@
   let reviewDialog: HTMLDialogElement;
   let editorInput: HTMLTextAreaElement;
   let learningDialog: HTMLDialogElement;
+  let guideDialog: HTMLDialogElement;
   let learningId: 'did-you-know.undo' | 'did-you-know.semantic-rename' | 'knowledge-drop.find-replace' | 'knowledge-drop.review-document' = 'did-you-know.undo';
-  let learningStep = 0;
+  let learningSession = 0;
   let pendingLearning = false;
+  let guideQueue: { query: string; replacement?: string }[] = [];
+  let guideQuery = '';
+  let guideReplacement: string | undefined;
 
   $: changed = documentText !== savedText;
   $: sections = [...documentText.matchAll(/^#{1,6}\s+(.+?)\s*#*\s*$/gm)].slice(0, 100).map(match => ({ title: match[1], offset: match.index ?? 0 }));
-  $: learning = getInteraction(learningId);
-  $: learningTotal = Math.max(1, learning.steps?.length ?? 0);
 
   function send(message: object) { vscode?.postMessage(message); }
   function fileName(uri: string) {
@@ -42,7 +45,14 @@
     confirmDiscard = false;
     reviewDialog?.close();
     send({ type: 'closeReview', uri: documentUri, changed: false });
+  }
+  function showNextDialog() {
+    if (reviewDialog.open || learningDialog.open || guideDialog.open) return;
     if (pendingLearning) { pendingLearning = false; learningDialog.showModal(); }
+    else if (guideQueue.length) {
+      const next = guideQueue[0]; guideQueue = guideQueue.slice(1);
+      guideQuery = next.query; guideReplacement = next.replacement; guideDialog.showModal();
+    }
   }
   function save() {
     if (!documentUri || saving) return;
@@ -54,7 +64,12 @@
     error = ''; send({ type: 'nativeSearch', query, replace: replacement });
   }
   function showLearning(id: typeof learningId) {
-    learningId = id; learningStep = 0; learningDialog.showModal();
+    learningId = id; learningSession++; learningDialog.showModal();
+  }
+  function openGuidedSearch() {
+    query = guideQuery; replacement = guideReplacement ?? '';
+    send({ type: 'nativeSearch', query: guideQuery, replace: guideReplacement });
+    guideDialog.close();
   }
   function jump(event: Event) {
     const value = (event.currentTarget as HTMLSelectElement).value;
@@ -88,9 +103,15 @@
       } else if (message.type === 'operation' && typeof message.message === 'string') {
         status = message.message; error = '';
       } else if (message.type === 'learning' && message.interaction && ['did-you-know.undo', 'did-you-know.semantic-rename', 'knowledge-drop.find-replace', 'knowledge-drop.review-document'].includes(message.interaction.id)) {
-        learningId = message.interaction.id; learningStep = 0;
-        await tick(); if (!learningDialog.open && !reviewDialog.open) learningDialog.showModal();
-        else if (reviewDialog.open) { pendingLearning = true; status = 'A learning request is ready. Close the document review to explore it.'; }
+        learningId = message.interaction.id; learningSession++;
+        await tick(); if (!learningDialog.open && !reviewDialog.open && !guideDialog.open) learningDialog.showModal();
+        else if (reviewDialog.open || guideDialog.open) { pendingLearning = true; status = 'A learning request is ready when you finish the current dialog.'; }
+      } else if (message.type === 'searchGuide' && typeof message.query === 'string' && message.query.length > 0 && message.query.length <= 4096 && (message.replacement === undefined || (typeof message.replacement === 'string' && message.replacement.length <= 4096))) {
+        if (guideQueue.length >= 16) { status = 'The guided-search queue is full. Finish the open guides before requesting more.'; return; }
+        guideQueue = [...guideQueue, { query: message.query, replacement: message.replacement }];
+        await tick();
+        if (!guideDialog.open && !reviewDialog.open && !learningDialog.open) showNextDialog();
+        else status = 'A guided search is ready when you finish the current dialog.';
       }
     };
     window.addEventListener('message', onMessage);
@@ -123,8 +144,9 @@
           <div class="card-icon lilac">▤</div>
           <div class="card-copy"><div class="card-kicker">REVIEW &amp; REFINE</div><h2>Bring a document forward</h2><p>Open a plan, decision record, or other workspace file in a focused view. Navigate by heading, make edits, and save them directly to your project.</p>
             <button class="primary-button" on:click={() => send({ type: 'openDocument' })}>Choose a document <span>→</span></button>
+            <button class="inline-lesson" on:click={() => showLearning('knowledge-drop.review-document')}>Learn about document review →</button>
           </div>
-          <button class="help" aria-label="How document review works" title="Read and edit a workspace document in a focused view." on:click={() => showLearning('knowledge-drop.review-document')}>?</button>
+          <Tooltip id="review-tip" label="Help with document review" text="Open a workspace file, navigate its headings, edit and save. You decide when to save." />
         </div>
 
         <div class="action-card search-card">
@@ -132,8 +154,9 @@
           <div class="card-copy"><div class="card-kicker">FIND &amp; REPLACE</div><h2>Explore your codebase</h2><p>Open the editor’s workspace search with your terms ready. Review matches in the IDE before you make changes.</p>
             <div class="fields"><label><span>Find</span><input placeholder="Text to find" bind:value={query} on:keydown={event => event.key === 'Enter' && search()} /></label><label><span>Replace with <em>optional</em></span><input placeholder="Replacement text" bind:value={replacement} on:keydown={event => event.key === 'Enter' && search()} /></label></div>
             <button class="secondary-button" on:click={search}>Open workspace search <span>↗</span></button>
+            <button class="inline-lesson" on:click={() => showLearning('knowledge-drop.find-replace')}>Learn about Find and Replace →</button>
           </div>
-          <button class="help" aria-label="Learn about find and replace" title="Understand the difference between a match and a code-aware rename." on:click={() => showLearning('knowledge-drop.find-replace')}>?</button>
+          <Tooltip id="search-tip" label="Help with Find and Replace" text="Search finds matching text. Review the matches in your editor before choosing whether to replace anything." />
         </div>
       </section>
 
@@ -148,7 +171,7 @@
   </main>
 </div>
 
-<dialog class="review-dialog" bind:this={reviewDialog} on:cancel|preventDefault={reviewClose} aria-labelledby="review-title">
+<dialog class="review-dialog" bind:this={reviewDialog} on:cancel|preventDefault={reviewClose} on:close={showNextDialog} aria-labelledby="review-title">
   <div class="modal-heading"><div><div class="eyebrow"><span></span> YOUR REVIEW SPACE</div><h2 id="review-title">{documentTitle || 'Review document'}</h2><p>{documentPurpose}</p></div><button class="icon-button" aria-label="Close review" on:click={reviewClose}>×</button></div>
   <div class="modal-meta"><span>▤ &nbsp;{fileName(documentUri)}</span><span class:unsaved={changed}>{changed ? '● Unsaved edits' : '✓ In sync with editor'}</span></div>
   {#if error}<div class="notice error" role="alert">{error}</div>{/if}
@@ -161,22 +184,27 @@
   <div class="modal-footer"><button class="ghost-button" on:click={reviewClose}>{confirmDiscard ? 'Discard & close' : 'Close'}</button><div class="footer-actions"><span>Changes are checked against the editor before saving.</span><button class="primary-button" disabled={saving} on:click={save}>{saving ? 'Saving…' : 'Save changes'} <span>↗</span></button></div></div>
 </dialog>
 
-<dialog class="learning-dialog" bind:this={learningDialog} aria-labelledby="learning-title">
-  <div class="learning-top"><div class="learning-symbol">✦</div><button class="icon-button" aria-label="Close learning dialog" on:click={() => learningDialog.close()}>×</button></div>
-  <div class="eyebrow"><span></span> {learning.type === 'did_you_know' ? 'DID YOU KNOW?' : 'KNOWLEDGE DROP'}</div>
-  <h2 id="learning-title">{learning.title.replace(/^Did you know\?\s*/i, '').replace(/^KnowledgeDrop:\s*/i, '')}</h2>
-  <p class="learning-summary">{learning.summary}</p>
-  {#if learning.steps?.length}<div class="step"><span>0{learningStep + 1}</span><div><h3>{learning.steps[learningStep].title}</h3><p>{learning.steps[learningStep].body}</p></div></div>{/if}
-  <div class="learning-footer"><span>{learningStep + 1} / {learningTotal}</span><div>{#if learningStep > 0}<button class="ghost-button" on:click={() => learningStep--}>← Back</button>{/if}<button class="primary-button" on:click={() => learningStep + 1 < learningTotal ? learningStep++ : learningDialog.close()}>{learningStep + 1 < learningTotal ? 'Next' : 'Got it'} <span>→</span></button></div></div>
+<dialog class="learning-dialog" bind:this={learningDialog} on:close={showNextDialog} aria-labelledby="learning-title">
+  {#key learningSession}<LearningContent interactionId={learningId} on:close={() => learningDialog.close()} />{/key}
+</dialog>
+
+<dialog class="guide-dialog" bind:this={guideDialog} on:close={showNextDialog} aria-labelledby="guide-title">
+  <div class="guide-heading"><div><div class="eyebrow"><span></span> GUIDED IDE ACTION</div><h2 id="guide-title">Find and Replace, together</h2></div><button class="icon-button" aria-label="Close guided search" on:click={() => guideDialog.close()}>×</button></div>
+  <p>An assistant suggested a workspace search. Open it in your editor, look through the matches, and decide what to do next.</p>
+  <div class="guide-terms"><div><strong>Find</strong><code>{guideQuery}</code></div>{#if guideReplacement !== undefined}<div><strong>Replace with</strong><code>{guideReplacement || '(empty text)'}</code></div>{/if}</div>
+  <div class="guide-callout">Opening search does not change your files. Replacement happens only if you choose it in the editor.</div>
+  <div class="guide-footer"><button class="ghost-button" on:click={() => guideDialog.close()}>Not now</button><button class="primary-button" on:click={openGuidedSearch}>Open native search <span>↗</span></button></div>
 </dialog>
 
 <style>
   :global(*){box-sizing:border-box} :global(body){margin:0;background:#10131c;color:#edf1fa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px} :global(button),:global(input),:global(textarea),:global(select){font:inherit} :global(button){cursor:pointer} :global(button:focus-visible),:global(input:focus-visible),:global(select:focus-visible),:global(textarea:focus-visible){outline:2px solid #ab9bff;outline-offset:3px}
   .app-shell{min-height:100vh;background:radial-gradient(ellipse at 17% 0%,#29223f 0%,transparent 32%),radial-gradient(ellipse at 100% 80%,#142637 0%,transparent 36%),#10131c}.topbar{height:76px;border-bottom:1px solid #ffffff14;display:flex;align-items:center;justify-content:space-between;padding:0 6.3%}.brand,.top-right{display:flex;align-items:center;gap:13px}.brand-mark{width:38px;height:38px;border-radius:11px;background:#ae9bff;color:#151122;display:grid;place-items:center;font-size:22px;font-weight:800;position:relative}.brand-mark span{font-size:9px;position:absolute;right:4px;top:3px}.brand strong{display:block;font-size:17px;letter-spacing:-.4px}.brand small{font-size:9px;color:#9c9fb0;letter-spacing:.12em}.top-right{gap:12px}.workspace-name,.editor-tag{font-size:12px;color:#b4bacb;padding:8px 12px;border:1px solid #ffffff1a;border-radius:8px}.online-dot{display:inline-block;width:7px;height:7px;background:#73d7b7;border-radius:50%;margin-right:7px}
-  main{max-width:1380px;margin:auto;padding:66px 6.3% 30px}.intro{margin-bottom:42px}.eyebrow,.section-label,.card-kicker{font-size:10px;font-weight:700;letter-spacing:.14em;color:#aaa1d1}.eyebrow span{display:inline-block;width:16px;height:2px;background:#b19fff;vertical-align:middle;margin-right:8px}.intro h1{font-size:clamp(32px,4.2vw,52px);letter-spacing:-.045em;line-height:1.05;margin:17px 0 12px}.intro p{font-size:16px;color:#a9adbf;margin:0}.workspace-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,.8fr);gap:30px}.section-label{display:flex;justify-content:space-between;color:#83899d;margin:0 0 13px}.primary{min-width:0}.action-card,.knowledge-card,.lesson-card{border:1px solid #ffffff16;background:#1a1e2bd9;border-radius:14px}.action-card{display:flex;gap:18px;padding:26px;margin-bottom:16px;position:relative}.card-icon{width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:grid;place-items:center;font-size:24px}.lilac{background:#9e8fee24;color:#c5b9ff}.cyan{background:#52bdc920;color:#83dce1}.card-copy{flex:1;min-width:0}.card-kicker{font-size:10px;color:#aca3d9}.card-copy h2{font-size:20px;margin:8px 0;letter-spacing:-.03em}.card-copy p,.knowledge-card p,.lesson-card p{color:#a9adbf;line-height:1.65;margin:0 0 18px;max-width:650px}.help,.icon-button{border:1px solid #ffffff25;border-radius:50%;width:27px;height:27px;color:#b9bdd0;background:transparent;flex:0 0 auto}.help:hover,.icon-button:hover{border-color:#b7a8ff;color:#fff}.primary-button,.secondary-button,.ghost-button{border-radius:7px;padding:11px 15px;font-weight:650;border:1px solid transparent}.primary-button{background:#b3a4ff;color:#151222}.primary-button:hover{background:#ccbeff}.primary-button:disabled{opacity:.5;cursor:not-allowed}.primary-button span,.secondary-button span,.text-link span{margin-left:18px}.secondary-button{background:#242c3b;color:#eef4ff;border-color:#ffffff20}.secondary-button:hover{background:#303b4f}.ghost-button{background:transparent;color:#cdd0dc;border-color:#ffffff22}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}.fields label span{display:block;color:#d0d3df;font-size:11px;font-weight:600;margin:0 0 7px}.fields em{font-style:normal;color:#7f8798;font-weight:400}.fields input{width:100%;background:#10151f;border:1px solid #ffffff21;border-radius:7px;padding:11px;color:#f4f7ff}.fields input::placeholder{color:#6d7688}
+  main{max-width:1380px;margin:auto;padding:66px 6.3% 30px}.intro{margin-bottom:42px}.eyebrow,.section-label,.card-kicker{font-size:10px;font-weight:700;letter-spacing:.14em;color:#aaa1d1}.eyebrow span{display:inline-block;width:16px;height:2px;background:#b19fff;vertical-align:middle;margin-right:8px}.intro h1{font-size:clamp(32px,4.2vw,52px);letter-spacing:-.045em;line-height:1.05;margin:17px 0 12px}.intro p{font-size:16px;color:#a9adbf;margin:0}.workspace-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,.8fr);gap:30px}.section-label{display:flex;justify-content:space-between;color:#83899d;margin:0 0 13px}.primary{min-width:0}.action-card,.knowledge-card,.lesson-card{border:1px solid #ffffff16;background:#1a1e2bd9;border-radius:14px}.action-card{display:flex;gap:18px;padding:26px;margin-bottom:16px;position:relative}.card-icon{width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:grid;place-items:center;font-size:24px}.lilac{background:#9e8fee24;color:#c5b9ff}.cyan{background:#52bdc920;color:#83dce1}.card-copy{flex:1;min-width:0}.card-kicker{font-size:10px;color:#aca3d9}.card-copy h2{font-size:20px;margin:8px 0;letter-spacing:-.03em}.card-copy p,.knowledge-card p,.lesson-card p{color:#a9adbf;line-height:1.65;margin:0 0 18px;max-width:650px}.icon-button{border:1px solid #ffffff25;border-radius:50%;width:27px;height:27px;color:#b9bdd0;background:transparent;flex:0 0 auto}.icon-button:hover{border-color:#b7a8ff;color:#fff}.primary-button,.secondary-button,.ghost-button{border-radius:7px;padding:11px 15px;font-weight:650;border:1px solid transparent}.primary-button{background:#b3a4ff;color:#151222}.primary-button:hover{background:#ccbeff}.primary-button:disabled{opacity:.5;cursor:not-allowed}.primary-button span,.secondary-button span,.text-link span{margin-left:18px}.secondary-button{background:#242c3b;color:#eef4ff;border-color:#ffffff20}.secondary-button:hover{background:#303b4f}.ghost-button{background:transparent;color:#cdd0dc;border-color:#ffffff22}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}.fields label span{display:block;color:#d0d3df;font-size:11px;font-weight:600;margin:0 0 7px}.fields em{font-style:normal;color:#7f8798;font-weight:400}.fields input{width:100%;background:#10151f;border:1px solid #ffffff21;border-radius:7px;padding:11px;color:#f4f7ff}.fields input::placeholder{color:#6d7688}
   .knowledge-card{padding:24px;background:linear-gradient(145deg,#2b2745,#1c2030 70%);margin-bottom:16px}.knowledge-top{display:flex;justify-content:space-between;align-items:center}.spark{color:#d6cbff;font-size:24px}.pill{font-size:9px;letter-spacing:.12em;color:#d1c5ff;background:#a18cf125;border-radius:30px;padding:7px 9px}.knowledge-card h3,.lesson-card h3{font-size:18px;letter-spacing:-.03em;margin:18px 0 8px}.text-link{color:#c8bbff;background:transparent;border:0;padding:0;font-weight:650;text-align:left}.text-link:hover{text-decoration:underline}.lesson-card{display:flex;gap:14px;padding:22px}.lesson-icon{width:37px;height:37px;border-radius:10px;display:grid;place-items:center;background:#3a716b45;color:#8ee2c7;font-size:21px;flex:0 0 auto}.lesson-card h3{margin:7px 0}.lesson-card p{font-size:13px}.small-note{display:flex;gap:12px;color:#929aab;font-size:12px;line-height:1.5;padding:22px 3px}.small-note span{color:#88d2c4;font-size:18px}.small-note p{margin:0}.small-note strong{color:#d4dae6}footer{border-top:1px solid #ffffff14;margin-top:54px;padding-top:22px;display:flex;justify-content:space-between;color:#7f8798;font-size:11px}footer span:first-child{letter-spacing:.18em;font-weight:700}
   .notice{border:1px solid #ffffff1c;padding:12px 14px;border-radius:8px;margin-bottom:15px}.notice button{float:right;background:transparent;border:0;color:inherit}.notice.error{background:#6b2e3433;color:#ffb7b5}.notice.success{background:#1b554b55;color:#a7ebd4}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  dialog{color:#edf1fa;border:1px solid #ffffff25;border-radius:16px;background:#181c29;box-shadow:0 25px 100px #000a;padding:0}dialog::backdrop{background:#050711c9;backdrop-filter:blur(4px)}.review-dialog{width:min(1150px,94vw);max-width:none;max-height:90vh;overflow:auto}.modal-heading{padding:24px 28px 16px;display:flex;justify-content:space-between;gap:20px}.modal-heading h2,.learning-dialog h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.modal-heading p{margin:0;color:#a9adbf}.icon-button{font-size:21px;line-height:1}.modal-meta{margin:0 28px;padding:10px 14px;background:#10151f;border:1px solid #ffffff14;border-radius:7px;display:flex;justify-content:space-between;gap:12px;color:#a9b1c2;font-size:12px;overflow-wrap:anywhere}.modal-meta span:last-child{color:#90dec2}.modal-meta span.unsaved{color:#efc985}.review-layout{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:380px;max-height:52vh;margin:20px 28px;border:1px solid #ffffff18;border-radius:9px;overflow:hidden}.outline{background:#131722;padding:19px;overflow:auto;border-right:1px solid #ffffff14}.outline select{width:100%;background:#1d2330;color:#e8ebf4;border:1px solid #ffffff24;border-radius:5px;padding:8px}.outline-list{margin-top:12px;display:grid;gap:4px}.outline-list button{background:transparent;border:0;color:#aeb5c8;text-align:left;padding:7px;border-radius:5px}.outline-list button:hover{background:#ffffff0d;color:#fff}.outline p{color:#929bb0;line-height:1.6;font-size:12px}.outline-tip{margin-top:30px;border-top:1px solid #ffffff18;padding-top:15px;color:#a8b1c2;font-size:12px;line-height:1.6}.outline-tip strong{color:#e0d8ff}.document-area{display:flex;flex-direction:column;min-width:0}.document-bar{display:flex;justify-content:space-between;padding:12px 16px;background:#1b2030;color:#929bad;font-size:10px;letter-spacing:.08em}.document-area textarea{width:100%;flex:1;min-height:300px;resize:none;border:0;background:#10151f;color:#e9eff8;font:13px/1.8 var(--vscode-editor-font-family,monospace);padding:20px;tab-size:4}.modal-footer{padding:18px 28px 24px;border-top:1px solid #ffffff15;display:flex;justify-content:space-between;gap:12px}.footer-actions{display:flex;align-items:center;gap:14px}.footer-actions>span{font-size:11px;color:#929bad}.discard{margin:0 28px 14px;padding:10px;color:#ffd99c;background:#8e5e2533;border-radius:6px}.discard button{background:transparent;color:#fff;border:0;text-decoration:underline}
-  .learning-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}.learning-top{display:flex;justify-content:space-between;margin-bottom:22px}.learning-symbol{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;background:#a28df22b;color:#d1c5ff;font-size:22px}.learning-summary,.step p{color:#adb4c5;line-height:1.7}.step{display:flex;gap:16px;background:#10151f;border:1px solid #ffffff16;border-radius:10px;padding:18px;margin-top:20px}.step>span{color:#b8a8ff;font-weight:700}.step h3{font-size:15px;margin:0}.step p{font-size:13px;margin:7px 0 0}.learning-footer{border-top:1px solid #ffffff16;margin-top:24px;padding-top:17px;display:flex;align-items:center;justify-content:space-between;color:#9da5b6;font-size:12px}.learning-footer>div{display:flex;gap:8px}
+  dialog{color:#edf1fa;border:1px solid #ffffff25;border-radius:16px;background:#181c29;box-shadow:0 25px 100px #000a;padding:0}dialog::backdrop{background:#050711c9;backdrop-filter:blur(4px)}.review-dialog{width:min(1150px,94vw);max-width:none;max-height:90vh;overflow:auto}.modal-heading{padding:24px 28px 16px;display:flex;justify-content:space-between;gap:20px}.modal-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.modal-heading p{margin:0;color:#a9adbf}.icon-button{font-size:21px;line-height:1}.modal-meta{margin:0 28px;padding:10px 14px;background:#10151f;border:1px solid #ffffff14;border-radius:7px;display:flex;justify-content:space-between;gap:12px;color:#a9b1c2;font-size:12px;overflow-wrap:anywhere}.modal-meta span:last-child{color:#90dec2}.modal-meta span.unsaved{color:#efc985}.review-layout{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:380px;max-height:52vh;margin:20px 28px;border:1px solid #ffffff18;border-radius:9px;overflow:hidden}.outline{background:#131722;padding:19px;overflow:auto;border-right:1px solid #ffffff14}.outline select{width:100%;background:#1d2330;color:#e8ebf4;border:1px solid #ffffff24;border-radius:5px;padding:8px}.outline-list{margin-top:12px;display:grid;gap:4px}.outline-list button{background:transparent;border:0;color:#aeb5c8;text-align:left;padding:7px;border-radius:5px}.outline-list button:hover{background:#ffffff0d;color:#fff}.outline p{color:#929bb0;line-height:1.6;font-size:12px}.outline-tip{margin-top:30px;border-top:1px solid #ffffff18;padding-top:15px;color:#a8b1c2;font-size:12px;line-height:1.6}.outline-tip strong{color:#e0d8ff}.document-area{display:flex;flex-direction:column;min-width:0}.document-bar{display:flex;justify-content:space-between;padding:12px 16px;background:#1b2030;color:#929bad;font-size:10px;letter-spacing:.08em}.document-area textarea{width:100%;flex:1;min-height:300px;resize:none;border:0;background:#10151f;color:#e9eff8;font:13px/1.8 var(--vscode-editor-font-family,monospace);padding:20px;tab-size:4}.modal-footer{padding:18px 28px 24px;border-top:1px solid #ffffff15;display:flex;justify-content:space-between;gap:12px}.footer-actions{display:flex;align-items:center;gap:14px}.footer-actions>span{font-size:11px;color:#929bad}.discard{margin:0 28px 14px;padding:10px;color:#ffd99c;background:#8e5e2533;border-radius:6px}.discard button{background:transparent;color:#fff;border:0;text-decoration:underline}
+  .learning-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}
+  .inline-lesson{display:block;margin-top:15px;border:0;background:transparent;padding:0;color:#c8bbff;font-size:12px;font-weight:650;text-align:left}.inline-lesson:hover{text-decoration:underline}
+  .guide-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}.guide-heading{display:flex;justify-content:space-between;gap:16px}.guide-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.guide-dialog>p{color:#adb4c5;line-height:1.7}.guide-terms{display:grid;gap:1px;border:1px solid #ffffff20;border-radius:8px;overflow:hidden}.guide-terms div{display:grid;gap:7px;background:#10151f;padding:13px}.guide-terms strong{font-size:11px;color:#a9b1c2}.guide-terms code{overflow-wrap:anywhere;white-space:pre-wrap;color:#f0eaff}.guide-callout{margin-top:18px;padding:13px;border-radius:8px;background:#26715e33;color:#b2e6d8;line-height:1.5}.guide-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
   @media(max-width:850px){.workspace-grid{grid-template-columns:1fr}.topbar{padding:0 5%}main{padding:45px 5% 25px}.review-layout{grid-template-columns:1fr;max-height:none}.outline{border-right:0;border-bottom:1px solid #ffffff14;max-height:150px}.outline-list{display:none}.document-area textarea{min-height:280px}.footer-actions>span{display:none}}@media(max-width:480px){.fields{grid-template-columns:1fr}.editor-tag{display:none}.action-card{padding:18px;gap:12px}.card-icon{width:38px;height:38px;flex-basis:38px}.modal-heading,.modal-footer{padding-left:16px;padding-right:16px}.modal-meta,.review-layout,.discard{margin-left:16px;margin-right:16px}.review-dialog{width:96vw}.intro p{line-height:1.6}}
 </style>

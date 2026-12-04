@@ -119,6 +119,7 @@ and transport checks. Tests cover contract behavior and real MCP SDK exchange.
 No empty future adapter packages or proprietary service stubs are included.
 
 See [plugin and runtime direction](docs/plugin-runtime-direction.md),
+[golden interaction patterns and examples](docs/golden-interaction-patterns.md),
 [interaction catalog](docs/interaction-catalog.md),
 [A2UI and packaging](docs/a2ui-and-packaging.md),
 [visual review and signal patterns](docs/visual-review.md),

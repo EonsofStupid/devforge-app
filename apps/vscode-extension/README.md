@@ -15,10 +15,13 @@ token is regenerated when the bridge stops and starts; copy the new config.
 Use **DevForge: Stop MCP Bridge** to stop it. Treat the copied token as a secret.
 
 The current MCP tools discover capabilities, open the DevForge UI, request a
-learning modal, open native workspace search, request a document review, and
+learning modal or guided Find and Replace, open native workspace search, request a document review, and
 ask the IDE's existing reference provider for results. Document review waits
 for the developer to save or cancel and returns a compact outcome. There is no
 silent replacement, arbitrary command execution, cross-file rename or move.
+The guided Find and Replace presents the proposed terms and waits for the user
+to choose whether to open the native search. Its MCP acknowledgement means the
+guide was requested, not that a search or replacement was completed.
 
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
