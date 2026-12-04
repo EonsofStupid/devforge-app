@@ -2,10 +2,24 @@
 
 AI reasons about intent; DevForge executes established engineering operations.
 
-This is the first working slice of a provider-independent IDE MCP, with Eclipse
-Theia as its first adapter. It extends upstream Theia without a fork and uses the
-IDE's existing Monaco language providers. It starts no language servers itself.
-It is an early single-user local prototype, not a hosted multi-tenant service.
+DevForge now includes an installable VS Code extension alongside the initial
+Theia adapter. Both aim to reuse the editor's existing providers rather than
+start duplicate language servers. This is an early local prototype, not a hosted
+multi-tenant service.
+
+## VS Code extension
+
+Build the bundled VSIX with `npm ci`, `npm run vscode:build`, then
+`npm run vscode:package`. Install the built VSIX using **Extensions: Install
+from VSIX…** in VS Code. Open a trusted workspace and run **DevForge: Open
+Workspace**. The VSIX contains the Svelte UI and host bundle; the installed
+extension does not download libraries at runtime. See the
+[extension instructions](apps/vscode-extension/README.md) and
+[validation notes](docs/vscode-validation.md).
+
+The VS Code extension is a first usable slice. It presents document review,
+learning and native Find and Replace, with an opt-in local MCP endpoint.
+Theia compatibility and specific Codex/Claude connections remain to be tested.
 
 The product goal is a clear visual layer over the IDE: people can absorb and
 interact with files, folders and code, review changes at their own pace, and
@@ -91,10 +105,10 @@ a demo, not an installable IDE plugin. See the [gallery instructions](examples/i
 | `workspace.move` | Explicitly unsupported, including import updates; no raw move fallback |
 | Cross-document rename, code actions, recursive search | Explicitly unsupported in this slice |
 
-The minimal IDE ships no language extensions. Semantic operations require a
+The minimal Theia IDE ships no language extensions. Semantic operations require a
 provider installed by an adopter; discovery reports false when absent. Literal
-operations do not pretend to be semantic refactoring. There are no VS Code,
-JetBrains or headless adapters yet. There is no model-provider dependency.
+operations do not pretend to be semantic refactoring. JetBrains and headless
+adapters are not implemented. There is no model-provider dependency.
 
 ## Layout
 

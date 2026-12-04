@@ -1,0 +1,182 @@
+import * as vscode from 'vscode';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import * as path from 'node:path';
+import { getInteraction, interactionIds, type InteractionId } from '../../../packages/interaction/catalog.js';
+import { McpBridge } from './mcp-bridge.js';
+
+type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
+type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string };
+type Pending = { id: string; uri: string; resolve: (outcome: ReviewResult) => void; timeout: ReturnType<typeof setTimeout> };
+const MAX_TEXT = 1_000_000;
+
+/** VS Code host boundary: only host-provided, workspace-scoped operations. */
+export class DevForgeHost implements vscode.Disposable {
+  readonly bridge = new McpBridge(this);
+  private panel?: vscode.WebviewPanel;
+  private current?: DocumentState;
+  private pending?: Pending;
+  private saving = false;
+  private openingReview = false;
+  private ready = false;
+  private pendingLearning?: InteractionId;
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  private async document(uri: string): Promise<vscode.TextDocument> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
+    const resource = vscode.Uri.parse(uri, true);
+    if (resource.scheme !== 'file' || resource.authority || resource.query || resource.fragment) throw new Error('Only local workspace files are supported.');
+    const folder = vscode.workspace.getWorkspaceFolder(resource);
+    if (!folder || folder.uri.scheme !== 'file') throw new Error('Choose a file within the current workspace.');
+    const [base, target] = await Promise.all([realpath(folder.uri.fsPath), realpath(resource.fsPath)]);
+    const relative = path.relative(base, target);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error('The file resolves outside the workspace.');
+    const doc = await vscode.workspace.openTextDocument(resource);
+    if (doc.getText().length > MAX_TEXT) throw new Error('This document is too large for review.');
+    return doc;
+  }
+
+  async snapshot(uri: string): Promise<{uri: string; version: number; text: string}> {
+    const doc = await this.document(uri); return { uri: doc.uri.toString(), version: doc.version, text: doc.getText() };
+  }
+
+  async references(uri: string, line: number, character: number): Promise<{uri: string; line: number; character: number}[]> {
+    const doc = await this.document(uri);
+    if (!Number.isSafeInteger(line) || !Number.isSafeInteger(character) || line < 0 || character < 0 || line >= doc.lineCount || character > doc.lineAt(line).text.length) throw new Error('Position is outside the document.');
+    const locations = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeReferenceProvider', doc.uri, new vscode.Position(line, character));
+    if (!locations) throw new Error('No reference provider returned results.');
+    const safe: {uri: string; line: number; character: number}[] = [];
+    for (const item of locations) {
+      try { const target = await this.document(item.uri.toString()); safe.push({ uri: target.uri.toString(), line: item.range.start.line, character: item.range.start.character }); } catch { /* Exclude resources outside this workspace. */ }
+      if (safe.length > 100) break;
+    }
+    return safe;
+  }
+
+  async searchInWorkspace(query: string, replacement?: string): Promise<{status: 'shown'}> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
+    if (!query || query.length > 4096 || (replacement?.length ?? 0) > 4096) throw new Error('Enter a search term of at most 4096 characters.');
+    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, triggerSearch: true, isRegex: false, isCaseSensitive: true });
+    return { status: 'shown' }; // opening native search is not replacement execution
+  }
+
+  async openExperience(): Promise<void> {
+    if (this.panel) { this.panel.reveal(vscode.ViewColumn.Active); return; }
+    const panel = this.panel = vscode.window.createWebviewPanel('devforge.workspace', 'DevForge', vscode.ViewColumn.Active, {
+      enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist')], retainContextWhenHidden: true
+    });
+    const script = panel.webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.js'));
+    const css = panel.webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.css'));
+    const nonce = randomBytes(16).toString('hex');
+    panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
+    panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
+    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.pendingLearning = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+  }
+
+  async showLearning(interactionId: string): Promise<void> {
+    if (!vscode.workspace.isTrusted || !interactionIds.includes(interactionId as InteractionId)) throw new Error('Learning request unavailable.');
+    const entry = getInteraction(interactionId as InteractionId);
+    if (entry.type !== 'did_you_know' && entry.type !== 'knowledge_drop') throw new Error('Unsupported learning experience.');
+    await this.openExperience();
+    if (this.ready) this.post({ type: 'learning', interaction: entry });
+    else this.pendingLearning = entry.id;
+  }
+
+  private post(message: unknown): void { void this.panel?.webview.postMessage(message); }
+  private finish(result: ReviewResult): void {
+    const pending = this.pending; if (!pending) return;
+    this.pending = undefined; clearTimeout(pending.timeout); pending.resolve(result);
+  }
+  async reviewDocument(uri: string, purpose = ''): Promise<ReviewResult> {
+    if (this.pending || this.openingReview) return { status: 'busy', message: 'Another document is awaiting review.' };
+    if (purpose.length > 500) throw new Error('Review purpose is too long.');
+    this.openingReview = true;
+    let doc: vscode.TextDocument;
+    try { doc = await this.document(uri); await this.openExperience(); }
+    catch (error) { this.openingReview = false; throw error; }
+    const id = randomUUID();
+    this.current = { uri: doc.uri.toString(), content: doc.getText(), version: doc.version, dirty: doc.isDirty, purpose, requestId: id };
+    const result = new Promise<ReviewResult>(resolve => {
+      const timeout = setTimeout(() => this.finish({ status: 'cancelled', message: 'Review timed out.' }), 600000);
+      this.pending = { id, uri: doc.uri.toString(), resolve, timeout };
+    });
+    this.openingReview = false;
+    this.post({ type: 'document', ...this.current });
+    return result;
+  }
+
+  private async onMessage(raw: unknown): Promise<void> {
+    try {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid request.');
+      const msg = raw as Record<string, unknown>;
+      if (typeof msg.type !== 'string') throw new Error('Invalid request.');
+      if (msg.type === 'ready') {
+        this.ready = true;
+        this.post({ type: 'capabilities', workspaceName: vscode.workspace.name ?? 'No workspace', editorName: vscode.env.appName });
+        if (this.current) this.post({ type: 'document', ...this.current });
+        if (this.pendingLearning) { this.post({ type: 'learning', interaction: getInteraction(this.pendingLearning) }); this.pendingLearning = undefined; }
+      } else if (msg.type === 'openDocument') {
+        if (this.pending) throw new Error('Finish or cancel the current review first.');
+        let uri = typeof msg.uri === 'string' ? msg.uri : undefined;
+        if (!uri) { const selected = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, openLabel: 'Review file' }); uri = selected?.[0]?.toString(); }
+        if (!uri) return;
+        const doc = await this.document(uri);
+        this.current = { uri: doc.uri.toString(), content: doc.getText(), version: doc.version, dirty: doc.isDirty };
+        this.post({ type: 'document', ...this.current });
+      } else if (msg.type === 'saveDocument') {
+        if (this.saving) throw new Error('A save is already in progress.');
+        if (typeof msg.uri !== 'string' || typeof msg.content !== 'string' || typeof msg.version !== 'number' || msg.content.length > MAX_TEXT || !this.current || msg.uri !== this.current.uri || msg.version !== this.current.version) throw new Error('The review is no longer current. Reopen the document.');
+        if (this.pending && (msg.requestId !== this.pending.id || msg.uri !== this.pending.uri)) throw new Error('The review request does not match the open document.');
+        this.saving = true;
+        try {
+          const doc = await this.document(msg.uri);
+          if (doc.version !== this.current.version || doc.getText() !== this.current.content) throw new Error('The document changed during review. Reopen it before saving.');
+          const changed = msg.content !== this.current.content;
+          if (changed) {
+            const edit = new vscode.WorkspaceEdit(); const last = doc.lineCount - 1;
+            edit.replace(doc.uri, new vscode.Range(0, 0, last, doc.lineAt(last).text.length), msg.content);
+            if (!await vscode.workspace.applyEdit(edit)) throw new Error('The editor did not apply the change.');
+          }
+          if (!await doc.save()) throw new Error('The editor could not save the document; inspect the open file.');
+          this.current = { ...this.current, content: doc.getText(), version: doc.version, dirty: doc.isDirty, requestId: undefined };
+          this.post({ type: 'saved', uri: doc.uri.toString(), version: doc.version, changed });
+          this.finish({ status: 'saved', uri: doc.uri.toString(), version: doc.version, changed });
+        } finally { this.saving = false; }
+      } else if (msg.type === 'nativeSearch') {
+        if (typeof msg.query !== 'string' || (msg.replace !== undefined && typeof msg.replace !== 'string')) throw new Error('Invalid search request.');
+        await this.searchInWorkspace(msg.query, msg.replace as string | undefined);
+        this.post({ type: 'operation', message: 'Find and Replace opened in the editor. Review results before replacing.' });
+      } else if (msg.type === 'showLearning') {
+        if (typeof msg.interactionId !== 'string' || !interactionIds.includes(msg.interactionId as InteractionId)) throw new Error('Unknown learning item.');
+        this.post({ type: 'learning', interaction: getInteraction(msg.interactionId as InteractionId) });
+      } else if (msg.type === 'reviewOutcome' && msg.decision === 'cancelled') {
+        if (this.pending && msg.requestId === this.pending.id) this.finish({ status: 'cancelled' });
+      } else if (msg.type === 'closeReview') {
+        if (this.pending) this.finish({ status: 'cancelled' });
+      } else throw new Error('Unsupported request.');
+    } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
+  }
+  dispose(): void { this.bridge.dispose(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+}
+
+export function activate(context: vscode.ExtensionContext): DevForgeHost {
+  const host = new DevForgeHost(context);
+  const bridge = host.bridge;
+  context.subscriptions.push(host,
+    vscode.commands.registerCommand('devforge.open', () => host.openExperience()),
+    vscode.commands.registerCommand('devforge.reviewFile', async (uri?: vscode.Uri) => {
+      const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+      if (!target) { await host.openExperience(); return; }
+      await host.reviewDocument(target.toString());
+    }),
+    vscode.commands.registerCommand('devforge.search', () => host.openExperience()),
+    vscode.commands.registerCommand('devforge.startBridge', async () => {
+      if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before starting the DevForge bridge.'); return; }
+      await bridge.start();
+      await vscode.env.clipboard.writeText(JSON.stringify({ mcpServers: { devforge: { type: 'http', ...bridge.config } } }, null, 2));
+      void vscode.window.showInformationMessage('DevForge MCP bridge is running. Connection configuration copied to the clipboard.');
+    }),
+    vscode.commands.registerCommand('devforge.stopBridge', () => { bridge.dispose(); void vscode.window.showInformationMessage('DevForge MCP bridge stopped.'); })
+  );
+  return host;
+}

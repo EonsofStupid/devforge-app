@@ -1,0 +1,36 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { McpBridge, type BridgeHost } from '../apps/vscode-extension/src/mcp-bridge.js';
+
+test('local bridge accepts real MCP clients, rejects unauthenticated access, and supports reconnects', async () => {
+  let lastQuery = '';
+  const host: BridgeHost = {
+    async openExperience() {},
+    async showLearning() {},
+    async searchInWorkspace(query) { lastQuery = query; return { status: 'shown' }; },
+    async reviewDocument() { return { status: 'cancelled', changed: false }; },
+    async references() { return [{ uri: 'file:///fixture/a.ts', line: 1, character: 2 }]; }
+  };
+  const bridge = new McpBridge(host); await bridge.start();
+  const config = bridge.config;
+  try {
+    assert.equal((await fetch(config.url, { method: 'POST', body: '{}' })).status, 403);
+    assert.equal((await fetch(config.url, { method: 'POST', headers: { ...config.headers, Origin: 'https://example.com' }, body: '{}' })).status, 403);
+    for (let i = 0; i < 2; i++) {
+      const client = new Client({ name: `bridge-test-${i}`, version: '1' });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } }));
+        const tools = (await client.listTools()).tools;
+        assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
+        const response = await client.callTool({ name: 'ide_find_replace', arguments: { query: 'alpha', replacement: 'beta' } });
+        assert.equal((response.structuredContent as { status: string }).status, 'shown');
+        assert.equal(lastQuery, 'alpha');
+      } finally { await client.close(); }
+    }
+    bridge.dispose(); await bridge.start();
+    assert.notEqual(bridge.config.headers.Authorization, config.headers.Authorization, 'Restart rotates the token');
+    assert.equal((await fetch(bridge.config.url, { method: 'POST', headers: config.headers, body: '{}' })).status, 403);
+  } finally { bridge.dispose(); }
+});

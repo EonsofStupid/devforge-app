@@ -1,0 +1,81 @@
+import * as http from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { z } from 'zod';
+
+/** Host boundary is independent of the MCP transport and model provider. */
+export interface BridgeHost {
+  openExperience(): Promise<void>;
+  showLearning(interactionId: string): Promise<void>;
+  reviewDocument(uri: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
+  searchInWorkspace(query: string, replacement?: string): Promise<{ status: 'shown' }>;
+  references(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
+}
+
+type ToolResult = Record<string, unknown>;
+function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
+function createMcp(host: BridgeHost): McpServer {
+  const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_show', 'ide_show_learning', 'ide_find_replace', 'ide_review_document', 'ide_references'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'multi_file_apply'] }));
+  server.registerTool('ide_show', { description: 'Bring the DevForge experience forward in the active IDE.', inputSchema: z.object({}).strict() }, async () => {
+    try { await host.openExperience(); return result({ status: 'shown' }); } catch { return result({ status: 'error', code: 'host_error' }); }
+  });
+  server.registerTool('ide_show_learning', { description: 'Request a built-in DidYouKnow factoid or KnowledgeDrop in the DevForge interface. Does not execute an IDE action.', inputSchema: z.object({ interactionId: z.enum(['did-you-know.undo', 'did-you-know.semantic-rename', 'knowledge-drop.find-replace', 'knowledge-drop.review-document']) }).strict() }, async ({ interactionId }) => {
+    try { await host.showLearning(interactionId); return result({ status: 'requested', interactionId }); } catch { return result({ status: 'error', code: 'unavailable' }); }
+  });
+  server.registerTool('ide_find_replace', { description: 'Open the real IDE workspace search with a literal query and optional replacement. Returns shown, not applied.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
+    try { return result(await host.searchInWorkspace(query, replacement)); } catch { return result({ status: 'error', code: 'unavailable', message: 'The IDE could not open workspace search.' }); }
+  });
+  server.registerTool('ide_review_document', { description: 'Ask the developer to review, edit, save or cancel a workspace document. Returns a compact user outcome.', inputSchema: z.object({ uri: z.string().min(1).max(4096), purpose: z.string().max(500).optional() }).strict() }, async ({ uri, purpose }) => {
+    try { return result(await host.reviewDocument(uri, purpose)); } catch { return result({ status: 'error', code: 'unavailable', message: 'Document review could not be opened.' }); }
+  });
+  server.registerTool('ide_references', { description: 'Use registered IDE language providers to find references at a zero-based UTF-16 position.', inputSchema: z.object({ uri: z.string().min(1).max(4096), line: z.number().int().min(0), character: z.number().int().min(0) }).strict() }, async ({ uri, line, character }) => {
+    try { const refs = await host.references(uri, line, character); return result({ status: 'ok', locations: refs.slice(0, 100), returned: Math.min(refs.length, 100), truncated: refs.length > 100 }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Reference provider unavailable or request outside the workspace.' }); }
+  });
+  return server;
+}
+
+/** Opt-in local MCP endpoint; one protocol instance per request prevents reconnect races. */
+export class McpBridge {
+  private token = '';
+  private server?: http.Server;
+  private port?: number;
+  private active = 0;
+  private starting?: Promise<void>;
+  constructor(private readonly host: BridgeHost) {}
+  async start(): Promise<void> {
+    if (this.server) return;
+    if (this.starting) return this.starting;
+    this.starting = (async () => {
+      const server = http.createServer((req, res) => { void this.handle(req, res); });
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); }); });
+      this.token = randomBytes(32).toString('hex');
+      this.server = server; this.port = (server.address() as { port: number }).port;
+    })();
+    try { await this.starting; } finally { this.starting = undefined; }
+  }
+  get config(): { url: string; headers: { Authorization: string } } {
+    if (!this.port) throw new Error('Bridge not started');
+    return { url: `http://127.0.0.1:${this.port}/mcp`, headers: { Authorization: `Bearer ${this.token}` } };
+  }
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const auth = Buffer.from(req.headers.authorization ?? ''), expected = Buffer.from(`Bearer ${this.token}`);
+    if (req.url !== '/mcp' || req.headers.origin !== undefined || !/^127\.0\.0\.1:\d+$/.test(req.headers.host ?? '') || auth.length !== expected.length || !timingSafeEqual(auth, expected)) { res.writeHead(403).end(); return; }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    if (this.active >= 16) { res.writeHead(429).end(); return; }
+    this.active++;
+    const server = createMcp(this.host);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    try {
+      let size = 0; const chunks: Buffer[] = [];
+      for await (const chunk of req) { const data = Buffer.from(chunk); size += data.length; if (size > 65536) { res.writeHead(413).end(); return; } chunks.push(data); }
+      let body: unknown; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end(); return; }
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } catch {
+      if (!res.headersSent) res.writeHead(500).end();
+    } finally { this.active--; await transport.close(); await server.close(); }
+  }
+  dispose(): void { this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; this.token = ''; }
+}
