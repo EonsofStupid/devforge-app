@@ -9,8 +9,8 @@ It is an early single-user local prototype, not a hosted multi-tenant service.
 
 The product goal is a clear visual layer over the IDE: people can absorb and
 interact with files, folders and code, review changes at their own pace, and
-learn through contextual help. Typed operation signals now open a native Changes
-panel with before/after code and direct approve/reject controls. Multi-file review
+learn through contextual help. Typed operation signals now open a foreground
+dialog with before/after code and direct approve/reject controls. Multi-file review
 is designed as a queue with per-file navigation or group approval; the current
 executor still produces single-file proposals.
 
@@ -64,6 +64,17 @@ into a foreground editor. The developer can navigate Markdown headings, edit
 and save, or cancel. The response reports whether it changed without returning
 the document; the client can read it separately when needed.
 
+`devforge_learning` lists the approved learning catalog and can show a known
+DidYouKnow or KnowledgeDrop modal, or a tooltip at an active review anchor.
+Guided IDE actions are described as examples and return unsupported until the
+actual host operation is implemented. The tool reports a modal's completed or
+dismissed result; it does not perform a search, replacement, or edit by itself.
+
+To build and check the standalone interaction gallery after installing the
+development dependencies, run `npm run gallery:build` and
+`npm run gallery:verify`. The output ZIP contains its UI code and assets; it is
+a demo, not an installable IDE plugin. See the [gallery instructions](examples/interaction-gallery/README.md).
+
 ## Actual scope
 
 | Operation | Implemented behavior |
@@ -94,6 +105,8 @@ and transport checks. Tests cover contract behavior and real MCP SDK exchange.
 No empty future adapter packages or proprietary service stubs are included.
 
 See [plugin and runtime direction](docs/plugin-runtime-direction.md),
+[interaction catalog](docs/interaction-catalog.md),
+[A2UI and packaging](docs/a2ui-and-packaging.md),
 [visual review and signal patterns](docs/visual-review.md),
 [architecture](docs/architecture.md), [security](docs/security.md),
 [upstream audit](research/upstream-audit.md), [validation](docs/validation.md),

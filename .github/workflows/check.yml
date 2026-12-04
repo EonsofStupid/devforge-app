@@ -15,3 +15,5 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run ide:build
+      - run: npm run gallery:build
+      - run: npm run gallery:verify

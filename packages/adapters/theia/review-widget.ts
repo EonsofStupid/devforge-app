@@ -7,6 +7,9 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import URI from '@theia/core/lib/common/uri';
 import { ReviewSession } from '../../review/review-session.js';
 import { displayPath, editExcerpt } from '../../review/presentation.js';
+import { getInteraction } from '../../interaction/catalog.js';
+import { createTooltipControl, type TooltipControl } from '../../interaction/renderer.js';
+import { InteractionContribution } from './interaction-contribution.js';
 
 const css = `
 .devforge-review-modal {width:min(1080px,90vw);max-width:90vw}
@@ -28,6 +31,10 @@ const css = `
 .df-review pre {font:13px/1.65 var(--theia-code-font-family,monospace);white-space:pre-wrap;overflow-wrap:anywhere;max-height:34vh;min-height:100px;overflow:auto;padding:12px;margin:0;tab-size:4}
 .df-review mark {color:inherit}.df-review mark.removed {background:var(--theia-diffEditor-removedTextBackground,rgba(240,100,100,.3))}.df-review mark.added {background:var(--theia-diffEditor-insertedTextBackground,rgba(90,190,130,.3))}
 .df-review .actions {display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:14px;border-top:1px solid var(--theia-panel-border)}
+.df-review .df-tooltip-control {position:relative;display:inline-flex;margin-left:8px;vertical-align:middle}
+.df-review .df-tooltip-button {padding:0;min-height:22px;width:22px;border-radius:50%;font-size:12px;font-weight:bold}
+.df-review .df-tooltip {position:absolute;z-index:20;left:0;top:calc(100% + 6px);width:min(300px,65vw);padding:10px 12px;background:var(--theia-editorHoverWidget-background);color:var(--theia-editorHoverWidget-foreground);border:1px solid var(--theia-editorHoverWidget-border,var(--theia-focusBorder));border-radius:4px;box-shadow:0 3px 12px #0004;font-size:13px;line-height:1.45}
+.df-review .df-tooltip[hidden] {display:none}
 @media(max-width:700px){.df-review .layout,.df-review .comparison{grid-template-columns:1fr}.df-review .files{border-right:0;border-bottom:1px solid var(--theia-panel-border);padding:0 0 10px}}
 `;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, value?: string, className?: string): HTMLElementTagNameMap[K] {
@@ -40,7 +47,8 @@ class ReviewDialog extends AbstractDialog<boolean> {
   private selected?: string;
   private readonly body = el('div', undefined, 'df-review');
   private readonly unsubscribe: () => void;
-  constructor(private readonly session: ReviewSession, private readonly editors: EditorManager, private readonly workspace: WorkspaceService) {
+  private readonly anchors: Array<[string, TooltipControl]> = [];
+  constructor(private readonly session: ReviewSession, private readonly editors: EditorManager, private readonly workspace: WorkspaceService, private readonly interactions: InteractionContribution) {
     super({ title: 'Review proposed changes', maxWidth: 1200 });
     this.node.classList.add('devforge-review-modal');
     this.contentNode.append(el('style', css), this.body);
@@ -49,7 +57,12 @@ class ReviewDialog extends AbstractDialog<boolean> {
     this.render();
   }
   get value(): boolean { return false; }
-  override dispose(): void { this.unsubscribe(); super.dispose(); }
+  override dispose(): void { this.unsubscribe(); this.clearAnchors(); super.dispose(); }
+  private clearAnchors(): void { for (const [id, control] of this.anchors) this.interactions.clearAnchor(id, control); this.anchors.length = 0; }
+  private tooltip(id: 'tooltip.preview' | 'tooltip.change-status', anchor: string): HTMLElement {
+    const control = createTooltipControl(getInteraction(id));
+    this.interactions.setAnchor(anchor, control); this.anchors.push([anchor, control]); return control.element;
+  }
   private button(label: string, id: string, title: string, action: () => void, disabled = false, primary = false): HTMLButtonElement {
     const button = el('button', label, primary ? 'primary' : undefined); button.type = 'button'; button.dataset.reviewAction = id;
     button.title = title; button.disabled = disabled; button.addEventListener('click', action); return button;
@@ -57,8 +70,10 @@ class ReviewDialog extends AbstractDialog<boolean> {
   private render(): void {
     const active = document.activeElement as HTMLElement | null;
     const focusId = this.body.contains(active) ? active?.dataset.reviewAction : undefined;
+    this.clearAnchors();
     this.body.replaceChildren();
-    this.body.append(el('p', 'Review each change, then approve the proposal or return to it later.', 'intro'));
+    const intro = el('p', 'Review each change, then approve the proposal or return to it later.', 'intro');
+    intro.append(this.tooltip('tooltip.preview', 'change.preview')); this.body.append(intro);
     const entry = this.session.selected ? this.session.entries.get(this.session.selected) : undefined;
     if (!entry) { this.body.append(el('p', 'There are no changes to review.')); return; }
     const { preview } = entry;
@@ -70,7 +85,8 @@ class ReviewDialog extends AbstractDialog<boolean> {
     toolbar.append(queue, el('span', '', 'spacer'), this.button('How review works', 'help', 'Learn about reviewing and applying changes', () => {
       void new ConfirmDialog({ title: 'You control the changes', msg: 'Review the affected file and its before and after code. Approve applies the proposal; Reject discards it. Review later leaves it pending until it expires. If the file changes, request a new preview. Applied edits use the editor’s Undo history; saving follows your IDE settings.', ok: 'Got it', cancel: 'Close' }).open();
     })); this.body.append(toolbar);
-    const status = el('div', entry.message, `status ${entry.status}`); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); this.body.append(status);
+    const status = el('div', entry.message, `status ${entry.status}`); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    status.append(this.tooltip('tooltip.change-status', 'change.status')); this.body.append(status);
     const layout = el('div', undefined, 'layout'), files = el('section', undefined, 'files'), content = el('section');
     files.setAttribute('aria-label', 'Affected files'); files.append(el('h3', `Files (${preview.files.length})`));
     preview.files.forEach((file, index) => {
@@ -108,6 +124,7 @@ export class ReviewView implements FrontendApplicationContribution, CommandContr
   @inject(ReviewSession) private readonly session!: ReviewSession;
   @inject(EditorManager) private readonly editors!: EditorManager;
   @inject(WorkspaceService) private readonly workspace!: WorkspaceService;
+  @inject(InteractionContribution) private readonly interactions!: InteractionContribution;
   private dialog?: ReviewDialog;
   private lastId?: string;
   private readonly statuses = new Map<string, string>();
@@ -125,7 +142,7 @@ export class ReviewView implements FrontendApplicationContribution, CommandContr
   }
   private show(): void {
     if (this.dialog) return;
-    const dialog = this.dialog = new ReviewDialog(this.session, this.editors, this.workspace);
+    const dialog = this.dialog = new ReviewDialog(this.session, this.editors, this.workspace, this.interactions);
     void dialog.open().finally(() => { if (this.dialog === dialog) this.dialog = undefined; });
   }
 }

@@ -7,8 +7,12 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { CommandContribution } from '@theia/core/lib/common/command';
 import { ReviewSession } from '../../review/review-session.js';
 import { ReviewView } from './review-widget.js';
+import { InteractionContribution } from './interaction-contribution.js';
 
 export default new ContainerModule(bind => {
+  bind(InteractionContribution).toSelf().inSingletonScope();
+  bind(CommandContribution).toService(InteractionContribution);
+  bind(MCPFrontendContribution).toService(InteractionContribution);
   bind(ReviewSession).toConstantValue(new ReviewSession());
   bind(ReviewView).toSelf().inSingletonScope();
   bind(FrontendApplicationContribution).toService(ReviewView);
