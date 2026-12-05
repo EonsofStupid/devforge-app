@@ -114,8 +114,9 @@ The review is bound to the trusted, single local project that was open when it
 was requested. Switching project cancels a pending review. The separate window
 uses a host-neutral review lifecycle and a VS Code implementation for scanning
 and editing. A connected client still needs the paired bridge started. Actual
-Codex desktop and CLI invocation, window rendering and reconnect-on-restart
-have not yet been verified for this workflow.
+Codex desktop and CLI invocation and reconnect-on-restart have not yet been
+verified for this workflow. The separate review was visually exercised using
+fixture data; this is not a visual test of a real Codex request.
 
 Search is case-sensitive literal text only, and scans at most 500 files of up
 to 1 MB each, 10 million text characters total, and 10,000 matches. `.git`,

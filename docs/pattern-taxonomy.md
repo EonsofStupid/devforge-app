@@ -77,7 +77,7 @@ owns the VS Code scanning and edit adapter, and `apps/standalone-ui/replace-view
 owns the separate-window presentation. The standalone host translates authenticated
 surface actions into lifecycle decisions; the MCP bridge exposes requests and
 compact status, not a remote approval action. This separation is a candidate
-pattern, not yet a golden pattern: actual Codex client and visual verification,
+pattern, not yet a golden pattern: actual Codex client and integrated visual verification,
 multi-window routing, and automatic reconnect remain outstanding.
 
 Use the existing repository structure and add a folder only when it owns real

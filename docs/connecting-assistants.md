@@ -66,8 +66,9 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
   user chooses to scan and then may apply. `ide_workspace_replace_status` takes
   the request ID and reports compact progress, affected paths and outcome.
   This flow has been exercised in an isolated VS Code host using an MCP client
-  and simulated surface decisions; actual Codex desktop/CLI use and the rendered
-  window still require verification. Status includes `termsChanged` if the
+  and simulated surface decisions. The separate window has also been exercised
+  visually with fixture data; actual Codex desktop/CLI use still requires
+  verification. Status includes `termsChanged` if the
   person changed the requested terms; it does not return those terms or file
   contents to the assistant.
 - `ui_present_document` accepts a versioned `plan` or `adr` signal with a fresh

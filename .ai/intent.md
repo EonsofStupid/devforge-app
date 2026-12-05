@@ -31,3 +31,10 @@ quality, time and model usage. Approved plans must be linked to implementation
 work and evaluated against configurable, evidence-based gates. See
 `docs/conversation-planning-fabric.md` for the requested behavior and boundaries.
 This is a product requirement, not a claim that automatic capture or gates exist.
+
+The first assistant integration should work reliably with Codex desktop and
+CLI, while keeping the broader ChatGPT and other client adapters in view. Only
+establish a reusable golden pattern after its visible, end-to-end behavior is
+demonstrated. A later user-facing organization experience should help people
+create and sort project files and folders using configurable patterns; do not
+claim that automatic organization already exists.
