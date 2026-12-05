@@ -31,12 +31,8 @@ module.exports = async function verifyCodex({ api, workspace, standaloneUrl }) {
     assert.ok(inventory.data.some(server => server.name === 'devforge' && server.tools.ide_preview_workspace_replace), 'Codex discovers the real DevForge tool');
     const call = async (tool, arguments_) => rpc('mcpServer/tool/call', { threadId, server: 'devforge', tool, arguments: arguments_ });
     const startedReview = (await call('ide_preview_workspace_replace', { query: 'Reviewed', replacement: 'Proven', scope: 'second.md' })).structuredContent;
-    assert.equal(startedReview.status, 'requested');
-    const surface = new URL(standaloneUrl);
-    const headers = { Authorization: `Bearer ${new URLSearchParams(surface.hash.slice(1)).get('token')}`, 'Content-Type': 'application/json', Origin: surface.origin };
-    const local = async (route, body) => { const response = await fetch(`${surface.origin}/replace/${route}`, { method: 'POST', headers, body: JSON.stringify(body) }); assert.equal(response.status, 200); return response.json(); };
-    await local('preview', { requestId: startedReview.requestId, terms: { query: 'Reviewed', replacement: 'Proven', scope: 'second.md' } });
-    assert.equal((await local('apply', { requestId: startedReview.requestId })).status, 'applied');
+    assert.equal(startedReview.status, 'awaiting_review');
+    await api.onMessage({ type: 'replaceApply', id: startedReview.requestId });
     assert.equal((await call('ide_workspace_replace_status', { requestId: startedReview.requestId })).structuredContent.status, 'applied');
     console.log('PASS: Installed Codex app-server discovered, invoked, and received the DevForge replacement outcome');
   } catch (error) { throw new Error(`Codex app-server integration failed: ${error.message}. ${stderr.slice(-1000)}`); }

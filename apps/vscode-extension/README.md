@@ -1,5 +1,7 @@
 # DevForge extension
 
+**Search preview:** `DevForge: Find and Replace` opens the DevForge review inside VS Code. The assistant's `ide_preview_workspace_replace` request opens the same in-editor review. Preview scans use DevForge's literal text scanner and VS Code workspace edits; they are not VS Code's native text search. Use **Open VS Code search** to open the native search UI. Review is required before applying changes, which remain unsaved editor changes. The separate browser guide remains available as an explicit option.
+
 Install the VSIX in VS Code using **Extensions: Install from VSIX…**. Open a
 trusted workspace, then run **DevForge: Open Workspace** from the command
 palette. Choose a workspace document to review, edit and save; use headings

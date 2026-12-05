@@ -211,9 +211,12 @@ export class DevForgeHost implements vscode.Disposable {
     if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
     return this.replaceOutcome;
   }
-  workspaceReplaceStatus(id: string): Record<string, unknown> { return this.standalone.replaceStatus(id); }
+  workspaceReplaceStatus(id: string): Record<string, unknown> {
+    return this.replaceOutcome.previewId === id ? { ...this.replaceOutcome, requestId: id } : { status: 'unknown', requestId: id };
+  }
   async requestWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
-    return this.standalone.requestReplace({ query, replacement, scope });
+    const result = await this.previewWorkspaceReplace(query, replacement, scope);
+    return { ...result, requestId: result.previewId };
   }
 
   async openExperience(): Promise<void> {
@@ -359,7 +362,7 @@ export class DevForgeHost implements vscode.Disposable {
         this.post({ type: 'replaceFile', file: this.workspaceReplace.file(msg.id, msg.index) });
       } else if (msg.type === 'replaceApply') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
-        try { this.replaceOutcome = { ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
+        try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
         catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; throw error; }
       } else if (msg.type === 'replaceCancel') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
@@ -408,8 +411,7 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
     }),
     vscode.commands.registerCommand('devforge.search', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
-      const outcome = await host.standalone.open();
-      if (outcome.status === 'error') void vscode.window.showWarningMessage('Could not open the DevForge window. Microsoft Edge or Google Chrome is required.');
+      await host.openExperience();
     }),
     vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, decision record, rule and memory reviews again in this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {

@@ -153,19 +153,17 @@ exports.run = async function run() {
     const mcpHeaders = { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' };
     const callTool = async (id, name, args) => (await (await fetch(config.url, { method: 'POST', headers: mcpHeaders, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) })).json()).result.structuredContent;
     const started = await callTool(70, 'ide_preview_workspace_replace', { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' });
-    assert.equal(started.status, 'requested', 'MCP requests the separate review');
+    assert.equal(started.status, 'awaiting_review', 'MCP opens the VS Code review with a dry-run preview');
     const surface = new URL(standaloneUrl);
     const headers = { Authorization: `Bearer ${new URLSearchParams(surface.hash.slice(1)).get('token')}`, 'Content-Type': 'application/json', Origin: surface.origin };
     const local = async (path, body) => { const response = await fetch(`${surface.origin}/replace/${path}`, { method: 'POST', headers, body: JSON.stringify(body) }); assert.equal(response.status, 200); return response.json(); };
-    assert.equal((await callTool(71, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'requested');
+    assert.equal((await callTool(71, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'awaiting_review');
     const before = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'second.md')));
     assert.match(before.getText(), /Updated/, 'MCP request does not edit');
-    const scan = await local('preview', { requestId: started.requestId, terms: { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' } });
-    assert.equal(scan.active.preview.matches, 1);
-    const file = await local('file', { requestId: started.requestId, index: 0 });
-    assert.match(file.file.after, /Reviewed/);
-    assert.equal((await callTool(72, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'reviewing');
-    const appliedReview = await local('apply', { requestId: started.requestId });
+    assert.equal(started.matches, 1);
+    assert.match(api.workspaceReplace.file(started.requestId, 0).after, /Reviewed/);
+    await api.onMessage({ type: 'replaceApply', id: started.requestId });
+    const appliedReview = await callTool(72, 'ide_workspace_replace_status', { requestId: started.requestId });
     assert.equal(appliedReview.status, 'applied');
     assert.equal(appliedReview.verification, 'editor_content_matches_preview');
     assert.equal(appliedReview.persisted, false, 'A native edit is not claimed as saved');
@@ -173,10 +171,6 @@ exports.run = async function run() {
     assert.match(before.getText(), /Reviewed/);
     const outcome = await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId });
     assert.equal(outcome.status, 'applied'); assert.equal(outcome.affected[0].path, 'second.md');
-    const trace = await (await fetch(`${surface.origin}/review-trace`, { headers })).json();
-    const events = trace.events.filter(event => event.requestId === started.requestId);
-    assert.deepEqual(events.map(event => event.phase), ['requested', 'preview_requested', 'preview_ready', 'apply_requested', 'applied']);
-    assert.ok(!JSON.stringify(events).includes('second.md') && !JSON.stringify(events).includes('Reviewed'), 'Trace does not retain file names or terms');
   }
   if (process.env.DEVFORGE_TEST_CODEX_EXE) await require('./codex-app-server.cjs')({ api, workspace: process.env.DEVFORGE_TEST_WORKSPACE, standaloneUrl });
   const standaloneResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ui_start_guidance', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });

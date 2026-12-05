@@ -31,7 +31,7 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_preview_workspace_replace', { description: 'Present a literal replacement request in the separate DevForge window. The local user chooses whether to scan and apply. Poll ide_workspace_replace_status using requestId; no files change on this call.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
+  server.registerTool('ide_preview_workspace_replace', { description: 'Preview a literal workspace replacement in DevForge inside VS Code. The local user reviews and decides whether to apply it. Poll ide_workspace_replace_status using requestId; no files change on this call.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
     if (!host.requestWorkspaceReplace) return result({ status: 'unsupported' });
     try { return result(await host.requestWorkspaceReplace(query, replacement, scope)); } catch { return result({ status: 'error', code: 'unavailable' }); }
   });
