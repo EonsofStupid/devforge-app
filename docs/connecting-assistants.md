@@ -51,6 +51,12 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
 
 ## What the IDE tools do
 
+- `ui_review_plan` sends a proposed plan as bounded Markdown to the separate
+  DevForge window and waits for the person's approval or rejection. It returns
+  edited text only when changed; approval neither writes a file nor authorizes
+  execution. The user can hide later plan reviews for this workspace and can
+  restore them with **DevForge: Reset Review Preferences**. A hidden review
+  returns `not_presented`, not approval.
 - `ide_list_review_documents` lists up to 50 Markdown and text workspace paths.
 - `ide_review_workspace_file` opens an existing workspace-relative file for a
   local user decision; specify the workspace folder for a multi-root workspace.
@@ -60,3 +66,19 @@ The review result is compact and reports save or cancellation and whether the
 document changed; it does not return the edited document. Saving rechecks the
 source version and content, but does not lock out simultaneous external writes.
 Ask the client to read the file afterward when it needs the revised content.
+
+## Agent plugin and bridge status
+
+The product needs an assistant-side plugin that discovers and authenticates a
+running DevForge host, reconnects safely after restarts, and makes the tools and
+signal guidance discoverable. The existing manually copied configuration and
+relay are a first local bridge, not that finished plugin. Their port and token
+change when the extension bridge restarts. A local plugin package and actual
+desktop client integrations still need implementation and end-to-end validation.
+
+OpenAI documents both [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)
+and [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+for different deployment contexts. They have different installation and access
+requirements; desktop-only public submissions currently require approved-partner
+access. Tunnel availability depends on the user's organization and workspace.
+Do not assume either route is configured or expose the local IDE endpoint publicly.

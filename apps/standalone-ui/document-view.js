@@ -17,7 +17,7 @@
       if (mode === 'read') renderDocument(); else editor.focus();
     }
     function isDirty() { return editor.value !== original; }
-    function isProposal() { return active?.kind === 'instruction.proposal'; }
+    function isProposal() { return active?.kind === 'instruction.proposal' || active?.kind === 'plan.proposal'; }
     function setDirty() { dirty.textContent = isProposal() ? (isDirty() ? 'Edited proposal' : 'Original proposal') : (isDirty() ? 'Unsaved edits' : 'In sync with the editor'); dirty.classList.toggle('unsaved', isDirty()); }
     function renderDocument() {
       const blocks = globalThis.DevForgeDocumentModel.parse(editor.value);
@@ -69,18 +69,19 @@
     return {
       present(value) {
         if (!value || typeof value.requestId !== 'string' || typeof value.content !== 'string' || !Number.isInteger(value.version)) return;
-        if (value.kind === 'instruction.proposal' && (value.schemaVersion !== 1 || !['rule', 'memory'].includes(value.proposalType) || value.scope?.kind !== 'workspace' || typeof value.scope.name !== 'string' || !value.scope.name.trim())) return;
+        if (['instruction.proposal', 'plan.proposal'].includes(value.kind) && (value.schemaVersion !== 1 || !(value.kind === 'plan.proposal' ? value.proposalType === 'plan' : ['rule', 'memory'].includes(value.proposalType)) || value.scope?.kind !== 'workspace' || typeof value.scope.name !== 'string' || !value.scope.name.trim())) return;
         if (active && active.requestId === value.requestId) return;
         if (active && isDirty()) { status.textContent = 'Finish this review before opening another document.'; return; }
         active = value; original = value.content; editor.value = value.content;
         title.textContent = typeof value.title === 'string' && value.title ? value.title : 'Review document';
         purpose.textContent = typeof value.purpose === 'string' && value.purpose ? value.purpose : 'Read, edit, and save when you are ready.';
-        filePath.textContent = isProposal() ? `${value.proposalType === 'rule' ? 'Rule' : 'Memory'} · Workspace: ${value.scope.name}` : (typeof value.uri === 'string' ? value.uri : '');
+        filePath.textContent = isProposal() ? `${value.proposalType === 'rule' ? 'Rule' : value.proposalType === 'plan' ? 'Plan' : 'Memory'} · Workspace: ${value.scope.name}` : (typeof value.uri === 'string' ? value.uri : '');
         proposalNotice.hidden = !isProposal();
+        proposalNotice.textContent = value.kind === 'plan.proposal' ? 'Approval returns this plan to the assistant; it does not create a file or authorize execution.' : 'Approval returns this text to the assistant; it does not create a file or grant future access.';
         preferenceRow.hidden = !isProposal(); suppressFuture.checked = false;
         footerHelp.textContent = isProposal() ? 'Review the text before deciding.' : 'Changes are checked before saving.';
         help.textContent = isProposal() ? 'Take your time. Edit the text before you approve or reject it.' : 'Take your time. Your edits stay here until you save.';
-        close.setAttribute('aria-label', isProposal() ? 'Reject proposed instruction' : 'Close document review');
+        close.setAttribute('aria-label', isProposal() ? 'Reject proposal' : 'Close document review');
         confirming = false; warning.hidden = true; cancelButton.textContent = isProposal() ? 'Reject' : 'Close'; status.textContent = ''; setBusy(false);
         setMode('read'); if (!dialog.open) dialog.showModal();
       },

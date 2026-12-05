@@ -109,6 +109,11 @@ test('proposal review shows scope and returns edited text only on approval', asy
   assert.equal(rejected, undefined); assert.equal(elements['document-cancel'].textContent, 'Reject and discard edits');
   elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(rejected.requestId, 'p2'); assert.equal(view.isOpen(), false);
+  view.present({ ...proposal, kind: 'plan.proposal', proposalType: 'plan', requestId: 'p3' });
+  assert.equal(elements['document-path'].textContent, 'Plan · Workspace: Demo workspace');
+  assert.match(elements['document-proposal-notice'].textContent, /does not create a file or authorize execution/);
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejected.requestId, 'p3');
   view.present({ requestId: 'doc', title: 'Plan', uri: 'file:///plan.md', content: '# Plan', version: 2 });
   assert.equal(elements['document-proposal-notice'].hidden, true);
   assert.equal(elements['document-save'].textContent, 'Save changes ↗');

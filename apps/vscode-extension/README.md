@@ -59,6 +59,11 @@ authorize writing. Run **DevForge: Reset Review Preferences** to show rule and
 memory proposals again. This first preference applies only to explicit instruction
 review requests, not all documents or activities in other clients.
 
+`ui_review_plan` presents a proposed plan supplied by an MCP client as Markdown.
+The developer can navigate headings, edit, approve or reject it. Approval returns
+edited text only when changed; it neither saves a file nor authorizes execution.
+The plan preference is workspace-scoped and is reset by the same command.
+
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
 against simultaneous external changes. The VSIX contains its Svelte UI and

@@ -184,6 +184,17 @@ exports.run = async function run() {
     assert.equal(suppressed.status, 'not_presented');
     assert.match(suppressed.message, /not approval/);
     await api.resetReviewPreferences();
+    const planCall = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'ui_review_plan', arguments: { title: 'Test plan', content: '# Plan\n\n## First step\nCheck the result.' } } }) });
+    let plan;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await (await fetch(`${standalone.origin}/document`, { headers: localHeaders })).json();
+      if (state.active?.kind === 'plan.proposal') { plan = state.active; break; }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.equal(plan.proposalType, 'plan');
+    const planSave = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: plan.requestId, content: '# Revised plan', version: plan.version }) });
+    assert.equal(planSave.status, 200);
+    assert.deepEqual((await (await planCall).json()).result.structuredContent, { status: 'approved', changed: true, content: '# Revised plan' });
   assert.equal(await fs.readFile(document.uri.fsPath, 'utf8'), fileBeforeProposal, 'Approving text does not write files');
   const rejectedCall = submitProposal(13, 'memory');
   const rejected = await nextProposal();
