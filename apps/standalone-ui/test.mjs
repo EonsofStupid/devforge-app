@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('standalone guide reports presentation and follows host state through a user-controlled search', async () => {
-  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document'];
-  const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', value: '', hidden: false, disabled: false, classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
+  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration'];
+  const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', value: '', hidden: false, disabled: false, classList: { toggle() {} }, setAttribute() {}, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
   const callbacks = {};
   const requestId = 'e3b0c442-98fc-4c14-9afb-f4c8996fb924';
   let state = { active: { request: { requestId, pattern: 'guided.find_replace', query: '<script>alert(1)</script>', replacement: 'after' }, step: 'explain', phase: 'awaiting_presentation' }, queued: 0 };
@@ -13,15 +13,16 @@ test('standalone guide reports presentation and follows host state through a use
   const fetch = async (path, options = {}) => {
     assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
     if (path === '/document') return { ok: true, async json() { return { active: null }; } };
+    let result;
     if (path === '/action') {
       const message = JSON.parse(options.body); messages.push(message);
       assert.equal(message.requestId, requestId);
       if (message.type === 'presented') state.active.phase = 'presented';
       else if (message.action === 'next') state.active.step = 'open_search';
       else if (message.action === 'open_search') state.active.step = 'review';
-      else if (message.action === 'finish') state = { queued: 0 };
+      else if (message.action === 'finish') { state = { queued: 0 }; result = { outcome: { requestId, status: 'completed' } }; }
     } else if (path === '/close') messages.push({ type: 'close', ...JSON.parse(options.body), keepalive: options.keepalive });
-    return { ok: true, async json() { return structuredClone(state); } };
+    return { ok: true, async json() { return { ...structuredClone(state), result }; } };
   };
   const context = vm.createContext({ document: { getElementById: id => elements[id] }, DevForgeDocumentView: { create() { return { present() {}, isOpen() { return false; }, missing() {} }; } }, location: { hash: '#token=fixture-secret' }, window: { addEventListener(type, listener) { callbacks[type] = listener; } }, URLSearchParams, fetch, setInterval() {} });
   vm.runInContext(await readFile(new URL('./app.js', import.meta.url), 'utf8'), context);
@@ -33,8 +34,11 @@ test('standalone guide reports presentation and follows host state through a use
   assert.deepEqual(messages.map(message => message.action || message.type), ['presented', 'next', 'open_search']);
   callbacks.pagehide(); await waitFor(() => messages.some(message => message.type === 'close'));
   assert.equal(messages.at(-1).keepalive, true);
-  elements.next.click(); await waitFor(() => !state.active);
+  elements.next.click(); await waitFor(() => !state.active && elements['dev-finished'].textContent === '1');
   assert.ok(messages.some(message => message.action === 'finish'));
+  assert.equal(elements['dev-started'].textContent, '1');
+  assert.equal(elements['dev-opened'].textContent, '1');
+  assert.equal(elements['dev-finished'].textContent, '1');
 });
 
 test('document structure parser preserves safe text and real heading offsets', async () => {

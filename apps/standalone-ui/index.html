@@ -8,7 +8,8 @@
 </head>
 <body>
   <main class="window">
-    <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><span class="badge">YOUR GUIDE</span></header>
+    <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><button id="dev-toggle" class="badge" type="button" aria-expanded="false" aria-controls="dev-panel">Developer stats</button></header>
+    <aside id="dev-panel" class="dev-panel" aria-label="Developer statistics" hidden><div class="section-label">LOCAL DEVELOPMENT</div><h2>Guide activity</h2><p>These counts cover this window only. No model tokens or cost have been measured.</p><div class="dev-metrics"><div><strong id="dev-started">0</strong><span>Guides started</span></div><div><strong id="dev-opened">0</strong><span>Searches opened</span></div><div><strong id="dev-finished">0</strong><span>Guides finished</span></div></div><p id="dev-duration">Elapsed time: not recorded yet</p><p>Opening a search does not mean a replacement was applied. Closing this window clears these numbers.</p></aside>
     <section id="waiting" class="home" aria-labelledby="home-title">
       <div class="eyebrow"><span aria-hidden="true"></span> YOUR SPACE TO LEARN AND DO</div>
       <h1 id="home-title">Let's explore your project.</h1>

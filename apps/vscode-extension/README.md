@@ -45,6 +45,10 @@ state and eventual outcome. The standalone window is a first portable surface,
 served by the running VS Code extension, and is not always-on-top. Its native
 search button opens VS Code search; it does not apply a replacement.
 
+The separate window includes a Developer stats toggle showing guide starts,
+observed search openings, completions and elapsed time for that window only.
+It does not measure tokens, provider cost, accuracy, or replacement outcomes.
+
 `ui_review_instruction` asks the developer to review a proposed workspace rule
 or memory. The separate window shows its scope and text, allows editing, and
 returns the explicit approval or rejection; changed text is returned on approval.

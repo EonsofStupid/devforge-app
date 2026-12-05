@@ -3,7 +3,9 @@
   'use strict';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const byId = id => document.getElementById(id);
-  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document'].map(id => [id, byId(id)]));
+  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration'].map(id => [id, byId(id)]));
+  const metrics = { started: 0, opened: 0, finished: 0, requestId: undefined, startedAt: 0, openedIds: new Set() };
+  els['dev-toggle'].addEventListener('click', () => { const open = els['dev-panel'].hidden; els['dev-panel'].hidden = !open; els['dev-toggle'].setAttribute('aria-expanded', String(open)); });
   let current;
   let sending = false;
   let presentAck;
@@ -23,7 +25,11 @@
     if (!current || sending) return;
     sending = true; renderButtons();
     try {
-      await request('/action', { method: 'POST', body: JSON.stringify({ type, requestId: current.request.requestId, ...extra }) });
+      const response = await request('/action', { method: 'POST', body: JSON.stringify({ type, requestId: current.request.requestId, ...extra }) });
+      if (response.result?.outcome?.status === 'completed' && response.result.outcome.requestId === metrics.requestId) {
+        els['dev-finished'].textContent = String(++metrics.finished);
+        els['dev-duration'].textContent = `Last guide elapsed: ${((Date.now() - metrics.startedAt) / 1000).toFixed(1)} seconds`;
+      }
       await refresh();
     } catch (error) { if (type === 'presented') presentAck = undefined; els.status.textContent = error instanceof Error ? error.message : 'Could not reach the guide.'; }
     finally { sending = false; renderButtons(); }
@@ -38,6 +44,8 @@
       current = undefined; els.guide.hidden = true; els.waiting.hidden = false; els.queue.textContent = ''; return;
     }
     current = active; els.waiting.hidden = true; els.guide.hidden = false;
+    if (metrics.requestId !== active.request.requestId) { metrics.requestId = active.request.requestId; metrics.startedAt = Date.now(); els['dev-started'].textContent = String(++metrics.started); }
+    if (active.step === 'review' && !metrics.openedIds.has(active.request.requestId)) { metrics.openedIds.add(active.request.requestId); els['dev-opened'].textContent = String(++metrics.opened); }
     els.status.textContent = typeof snapshot.notice === 'string' ? snapshot.notice : '';
     const step = active.step;
     const n = step === 'explain' ? 1 : step === 'open_search' ? 2 : 3;
