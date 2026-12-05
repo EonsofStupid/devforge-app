@@ -9,7 +9,27 @@
 <body>
   <main class="window">
     <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><span class="badge">YOUR GUIDE</span></header>
-    <section id="waiting" class="waiting"><span class="spark" aria-hidden="true">✦</span><h1>Ready when you are.</h1><p>When an assistant requests a supported guide, it will appear here.</p></section>
+    <section id="waiting" class="home" aria-labelledby="home-title">
+      <div class="eyebrow"><span aria-hidden="true"></span> YOUR SPACE TO LEARN AND DO</div>
+      <h1 id="home-title">Let's explore your project.</h1>
+      <p class="lede">Tell DevForge what you're looking for. We'll guide you through the real tools in your editor, one step at a time.</p>
+      <div class="home-layout">
+        <div class="start-card">
+          <div class="card-head"><span class="card-symbol" aria-hidden="true">⌕</span><div><span class="section-label">LEARN BY DOING</span><h2>Find and replace</h2></div></div>
+          <p>Find matching text across your project, review the results, and decide what to change.</p>
+          <form id="start-form" novalidate>
+            <label for="find-input">What would you like to find?</label>
+            <input id="find-input" name="query" type="text" maxlength="1000" placeholder="For example: oldName" autocomplete="off" required>
+            <label class="check-row" for="use-replacement"><input id="use-replacement" type="checkbox"> <span>I'd like to prepare a replacement too</span></label>
+            <div id="replace-input-row" hidden><label for="replace-input">Replace with</label><input id="replace-input" type="text" maxlength="1000" placeholder="For example: newName" autocomplete="off"><small>Leave this blank to prepare removing matching text.</small></div>
+            <p id="home-status" class="home-status" role="status" aria-live="polite"></p>
+            <button id="start" class="primary start-button" type="submit">Show me how <span aria-hidden="true">→</span></button>
+          </form>
+        </div>
+        <aside class="learn-card"><span class="learn-icon" aria-hidden="true">▤</span><div class="section-label">REVIEW &amp; REFINE</div><h2>Bring a plan into focus.</h2><p>Browse an existing plan, decision record, or text file. Explore its sections, make edits, and save when you're ready.</p><button id="choose-document" class="secondary start-button" type="button">Choose a document <span aria-hidden="true">→</span></button><div class="learn-note"><strong>You're in control.</strong> Your assistant can also bring a document here for review.</div></aside>
+      </div>
+      <p class="assistant-note"><span aria-hidden="true">◉</span> Your assistant can also bring a guide here when it needs your input.</p>
+    </section>
     <section id="guide" class="guide" hidden aria-labelledby="guide-title">
       <div class="eyebrow"><span aria-hidden="true"></span> GUIDED IDE ACTION</div>
       <h1 id="guide-title">Find and replace, together.</h1>
@@ -27,6 +47,17 @@
     </section>
     <footer class="foot"><span>DEVFORGE</span><span id="queue"></span></footer>
   </main>
+  <dialog id="document-dialog" class="document-dialog" aria-labelledby="document-title" aria-describedby="document-purpose">
+    <header class="document-header"><div><div class="eyebrow"><span aria-hidden="true"></span> YOUR REVIEW SPACE</div><h1 id="document-title">Review document</h1><p id="document-purpose">Read and edit at your own pace.</p></div><button id="document-close" class="icon-close" aria-label="Close document review" type="button">×</button></header>
+    <div class="document-meta"><span id="document-path"></span><span id="document-dirty">In sync with the editor</span></div>
+    <div class="document-toolbar"><div class="document-tabs" role="group" aria-label="Document view"><button id="document-read" type="button" aria-pressed="true">Read</button><button id="document-edit" type="button" aria-pressed="false">Edit</button></div><span>Use the outline to navigate</span></div>
+    <div class="document-layout"><aside class="document-outline"><div class="section-label">IN THIS DOCUMENT</div><nav id="document-outline" aria-label="Document sections"></nav><p id="document-outline-empty">Headings will appear here as you write.</p><div class="document-help"><strong>Take your time.</strong> Your edits stay here until you save.</div></aside><div class="document-work"><div id="document-preview" class="document-preview" tabindex="0" aria-label="Readable document"></div><label for="document-editor" class="sr-only">Edit document text</label><textarea id="document-editor" class="document-editor" spellcheck="false" hidden></textarea></div></div>
+    <div id="document-warning" class="document-warning" role="alert" hidden>You have unsaved edits. Choose <strong>Discard edits</strong> to close, or keep editing.</div>
+    <p id="document-status" class="document-status" role="status" aria-live="polite"></p>
+    <footer class="document-footer"><button id="document-cancel" class="ghost" type="button">Close</button><div><span>Changes are checked before saving.</span><button id="document-save" class="primary" type="button">Save changes <span aria-hidden="true">↗</span></button></div></footer>
+  </dialog>
+  <script src="/document-model.js"></script>
+  <script src="/document-view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -87,6 +87,14 @@ exports.run = async function run() {
   assert.equal(toolResult.result.structuredContent.status, 'requested', 'Learning request reached the real extension host');
   let standaloneUrl;
   api.standalone.launch = async url => { standaloneUrl = url; };
+  let standaloneCommandTimer;
+  try {
+    await Promise.race([
+      vscode.commands.executeCommand('devforge.standaloneGuide'),
+      new Promise((_, reject) => { standaloneCommandTimer = setTimeout(() => reject(new Error('Standalone command waited for IDE input')), 3000); })
+    ]);
+    assert.ok(standaloneUrl, 'The shortcut command requests the standalone window without an IDE input prompt');
+  } finally { clearTimeout(standaloneCommandTimer); }
   const standaloneResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ui_start_guidance', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
   const standaloneResult = (await standaloneResponse.json()).result.structuredContent;
   assert.equal(standaloneResult.status, 'accepted', 'MCP request starts the separate guidance runtime');
@@ -114,6 +122,48 @@ exports.run = async function run() {
   await api.onMessage({ type: 'closeReview' });
   const reviewResponse = await reviewRequest;
   assert.equal((await reviewResponse.json()).result.structuredContent.status, 'cancelled');
+  const outsideResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ui_review_workspace_document', arguments: { path: '../plan.md' } } }) });
+  assert.equal((await outsideResponse.json()).result.structuredContent.status, 'error', 'MCP document review cannot escape the workspace');
+  // Real MCP request and real VS Code workspace document, with a simulated
+  // standalone surface making the user decision through the authenticated API.
+  const standaloneReview = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'ui_review_workspace_document', arguments: { path: 'plan.md', purpose: 'Review the plan' } } }) });
+  let standaloneDocument;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const response = await fetch(`${standalone.origin}/document`, { headers: localHeaders });
+    const state = await response.json();
+    if (state.active) { standaloneDocument = state.active; break; }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(standaloneDocument, 'MCP request presents a workspace file for standalone review');
+  assert.equal(standaloneDocument.purpose, 'Review the plan');
+  assert.match(standaloneDocument.content, /Saved via DevForge/);
+  assert.equal((await fetch(`${standalone.origin}/document`)).status, 403, 'Document content requires the surface token');
+  const invalidSave = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: '00000000-0000-4000-8000-000000000000', content: 'Unauthorized edit', version: standaloneDocument.version }) });
+  assert.ok(!invalidSave.ok, 'A decision for a different request cannot save');
+  assert.doesNotMatch(await fs.readFile(document.uri.fsPath, 'utf8'), /Unauthorized edit/);
+  const saveResponse = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: standaloneDocument.requestId, content: '# Updated plan\n\nReviewed visually.\n', version: standaloneDocument.version }) });
+  assert.equal(saveResponse.status, 200, 'A matching user save reaches the IDE');
+  const reviewed = (await (await standaloneReview).json()).result.structuredContent;
+  assert.equal(reviewed.status, 'saved');
+  assert.equal(reviewed.changed, true);
+  assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Reviewed visually/, 'The native IDE saved the reviewed content');
+  const staleReview = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'ui_review_workspace_document', arguments: { path: 'plan.md' } } }) });
+  let staleDocument;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const state = await (await fetch(`${standalone.origin}/document`, { headers: localHeaders })).json();
+    if (state.active && state.active.requestId !== standaloneDocument.requestId) { staleDocument = state.active; break; }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.ok(staleDocument, 'Second review is shown');
+  const externalEdit = new vscode.WorkspaceEdit();
+  externalEdit.insert(document.uri, new vscode.Position(0, 0), 'Concurrent change\n');
+  assert.equal(await vscode.workspace.applyEdit(externalEdit), true);
+  const staleSave = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: staleDocument.requestId, content: 'Do not overwrite', version: staleDocument.version }) });
+  assert.ok(!staleSave.ok, 'Stale standalone review cannot overwrite a changed editor document');
+  assert.match(document.getText(), /Concurrent change/);
+  const cancel = await fetch(`${standalone.origin}/document/cancel`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: staleDocument.requestId }) });
+  assert.equal(cancel.status, 200);
+  assert.equal((await (await staleReview).json()).result.structuredContent.status, 'cancelled');
   api.bridge.dispose();
   console.log('PASS: VS Code activation, native reference provider, review/save and authenticated extension-host MCP');
 };

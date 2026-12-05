@@ -3,7 +3,7 @@
   'use strict';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const byId = id => document.getElementById(id);
-  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3'].map(id => [id, byId(id)]));
+  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document'].map(id => [id, byId(id)]));
   let current;
   let sending = false;
   let presentAck;
@@ -15,6 +15,10 @@
     if (!response.ok) throw new Error(typeof data.message === 'string' ? data.message : `The local guide connection returned ${response.status}.`);
     return data;
   }
+  const documentView = globalThis.DevForgeDocumentView.create({
+    async save(body) { await request('/document/save', { method: 'POST', body: JSON.stringify(body) }); },
+    async cancel(body) { await request('/document/cancel', { method: 'POST', body: JSON.stringify(body) }); }
+  });
   async function action(type, extra = {}) {
     if (!current || sending) return;
     sending = true; renderButtons();
@@ -45,7 +49,7 @@
     els.back.hidden = step === 'explain' || step === 'review';
     if (step === 'explain') {
       els['step-title'].textContent = 'Start with the exact text';
-      els['step-description'].textContent = 'An assistant suggested a workspace search. First, check the words below and make sure they express what you want to find.';
+      els['step-description'].textContent = 'First, check the words below and make sure they express what you want to find.';
       els.callout.textContent = 'Find and Replace matches text. A code-aware rename is a different operation and depends on a language provider.';
       els.next.textContent = 'Continue →';
     } else if (step === 'open_search') {
@@ -66,7 +70,36 @@
       action('presented').catch(() => { presentAck = undefined; });
     }
   }
-  async function refresh() { const snapshot = await request('/state'); render(snapshot); }
+  async function refresh() {
+    const [snapshot, documentState] = await Promise.all([request('/state'), request('/document')]);
+    render(snapshot);
+    if (documentState.active) documentView.present(documentState.active);
+    else if (documentView.isOpen()) documentView.missing();
+  }
+  els['choose-document'].addEventListener('click', () => {
+    if (sending) return;
+    sending = true; els['choose-document'].disabled = true; els['home-status'].textContent = '';
+    void request('/document/pick', { method: 'POST', body: '{}' }).then(() => refresh())
+      .catch(error => { els['home-status'].textContent = error instanceof Error ? error.message : 'Could not open a document.'; })
+      .finally(() => { sending = false; els['choose-document'].disabled = false; });
+  });
+  els['use-replacement'].addEventListener('change', () => { els['replace-input-row'].hidden = !els['use-replacement'].checked; });
+  els['start-form'].addEventListener('submit', event => {
+    event.preventDefault();
+    if (sending) return;
+    const query = els['find-input'].value;
+    if (!query || query.length > 1000) { els['home-status'].textContent = 'Enter the text you want to find (up to 1,000 characters).'; els['find-input'].focus(); return; }
+    const body = { query };
+    if (els['use-replacement'].checked) body.replacement = els['replace-input'].value;
+    sending = true; els.start.disabled = true; els['home-status'].textContent = '';
+    void request('/start', { method: 'POST', body: JSON.stringify(body) }).then(async () => {
+      await refresh();
+    }).catch(error => { els['home-status'].textContent = error instanceof Error ? error.message : 'Could not start the guide.'; }).finally(() => {
+      sending = false; els.start.disabled = false;
+      // Presentation is acknowledged after the initial form request settles.
+      void refresh().catch(() => {});
+    });
+  });
   els.next.addEventListener('click', () => { if (!current) return; const step = current.step; void action('act', { action: step === 'explain' ? 'next' : step === 'open_search' ? 'open_search' : 'finish' }); });
   els.back.addEventListener('click', () => void action('act', { action: 'back' }));
   els.cancel.addEventListener('click', () => void action('act', { action: 'cancel' }));
@@ -75,6 +108,6 @@
     if (!token) return;
     void fetch('/close', { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: current?.request.requestId }) }).catch(() => {});
   });
-  refresh().catch(error => { els.waiting.querySelector('p').textContent = error.message; });
+  refresh().catch(error => { els['home-status'].textContent = error.message; });
   setInterval(() => { if (!sending) void refresh().catch(() => {}); }, 1000);
 })();

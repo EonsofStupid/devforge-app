@@ -3,6 +3,60 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { StandaloneGuidance } from '../apps/vscode-extension/src/standalone.js';
 
+test('standalone window starts without a query and its own input requests a guide', async () => {
+  let url = ''; let searches = 0;
+  const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async () => { searches++; return { status: 'shown' }; });
+  try {
+    assert.equal((await surface.open()).status, 'requested');
+    assert.equal((await surface.open()).status, 'already_open');
+    const target = new URL(url); const token = new URLSearchParams(target.hash.slice(1)).get('token');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: target.origin };
+    assert.equal((await fetch(`${target.origin}/start`, { method: 'POST', body: '{}' })).status, 403);
+    assert.equal((await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: ' ', command: 'arbitrary' }) })).status, 400);
+    const response = await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: 'alpha', replacement: 'beta' }) });
+    assert.equal(response.status, 200);
+    const result = await response.json() as { status: string; active: { request: { query: string } } };
+    assert.equal(result.status, 'accepted');
+    assert.equal(result.active.request.query, 'alpha');
+    assert.equal(searches, 0, 'Entering a query does not silently open search');
+  } finally { surface.dispose(); }
+});
+
+test('standalone document picker honors authentication and propagates cancellation', async () => {
+  let url = ''; let picks = 0;
+  const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async () => ({ status: 'shown' }), () => true, async () => { picks++; return { status: 'cancelled' }; });
+  try {
+    await surface.open();
+    const target = new URL(url); const token = new URLSearchParams(target.hash.slice(1)).get('token');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: target.origin };
+    assert.equal((await fetch(`${target.origin}/document/pick`, { method: 'POST', body: '{}' })).status, 403);
+    assert.equal(picks, 0);
+    const response = await fetch(`${target.origin}/document/pick`, { method: 'POST', headers, body: '{}' });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { status: 'cancelled' });
+    assert.equal(picks, 1);
+  } finally { surface.dispose(); }
+});
+
+test('an active document review cannot be replaced by another experience and can be cancelled', async () => {
+  let url = '';
+  const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async () => ({ status: 'shown' }));
+  const requestId = '33cf7655-4172-4523-88b8-dca8f6a8dfe1';
+  try {
+    const review = surface.reviewDocument({ kind: 'document.review', schemaVersion: 1, requestId, uri: 'file:///plan.md', title: 'Plan', purpose: 'Review', content: '# Plan', version: 1 }, async () => ({ status: 'saved' }));
+    for (let i = 0; !url && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(url);
+    assert.equal((await surface.request('search')).status, 'busy');
+    const target = new URL(url); const token = new URLSearchParams(target.hash.slice(1)).get('token');
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: target.origin };
+    const denied = await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: 'other' }) });
+    assert.equal(denied.status, 409);
+    const cancel = await fetch(`${target.origin}/document/cancel`, { method: 'POST', headers, body: JSON.stringify({ requestId }) });
+    assert.equal(cancel.status, 200);
+    assert.equal((await review).status, 'cancelled');
+  } finally { surface.dispose(); }
+});
+
 test('standalone signal lifecycle invokes only the user-approved native search', async () => {
   let url = ''; const searches: string[] = [];
   const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async query => { searches.push(query); return { status: 'shown' }; });

@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { getInteraction, interactionIds, type InteractionId } from '../../../packages/interaction/catalog.js';
 import { McpBridge } from './mcp-bridge.js';
-import { StandaloneGuidance } from './standalone.js';
+import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string };
@@ -35,7 +35,7 @@ export class DevForgeHost implements vscode.Disposable {
       const child = spawn(browser, [`--app=${url}`, '--new-window', '--no-first-run'], { detached: true, stdio: 'ignore', windowsHide: false });
       await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.unref();
-    }, (query, replacement) => this.searchInWorkspace(query, replacement));
+    }, (query, replacement) => this.searchInWorkspace(query, replacement), () => vscode.workspace.isTrusted, () => this.pickStandaloneDocument());
   }
 
   async startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>> {
@@ -67,6 +67,47 @@ export class DevForgeHost implements vscode.Disposable {
   async reviewWorkspaceFile(filePath: string, workspace?: string, purpose?: string): Promise<ReviewResult> {
     const resource = await this.workspaceUri(filePath, workspace);
     return this.reviewDocument(resource.toString(), purpose);
+  }
+
+  /** Present an existing, scoped document in the separate surface; await the local decision. */
+  async reviewStandaloneWorkspaceFile(filePath: string, workspace?: string, purpose = ''): Promise<ReviewResult> {
+    if (this.current || this.pending || this.openingReview) return { status: 'busy', message: 'Another document review is open.' };
+    if (purpose.length > 500) throw new Error('Review purpose is too long.');
+    this.openingReview = true;
+    try { return await this.presentStandaloneDocument(await this.workspaceUri(filePath, workspace), purpose); }
+    finally { this.openingReview = false; }
+  }
+
+  private async presentStandaloneDocument(uri: vscode.Uri, purpose: string): Promise<ReviewResult> {
+    const doc = await this.document(uri.toString());
+    const snapshot: StandaloneDocument = { kind: 'document.review', schemaVersion: 1, requestId: randomUUID(), uri: doc.uri.toString(), title: path.basename(doc.uri.fsPath), purpose, content: doc.getText(), version: doc.version };
+    return this.standalone.reviewDocument(snapshot, async (content, version) => {
+      const current = await this.document(snapshot.uri);
+      if (version !== snapshot.version || current.version !== snapshot.version || current.getText() !== snapshot.content) throw new Error('The document changed during review. Close it and open it again before saving.');
+      const changed = content !== snapshot.content;
+      if (changed) {
+        const edit = new vscode.WorkspaceEdit(); const last = current.lineCount - 1;
+        edit.replace(current.uri, new vscode.Range(0, 0, last, current.lineAt(last).text.length), content);
+        if (!await vscode.workspace.applyEdit(edit)) throw new Error('The editor did not apply the change.');
+      }
+      if (!await current.save()) throw new Error('The editor could not save the document; inspect the open file.');
+      return { status: 'saved', uri: current.uri.toString(), version: current.version, changed };
+    });
+  }
+
+  private async pickStandaloneDocument(): Promise<{status: string}> {
+    if (this.current || this.pending || this.openingReview) throw new Error('Another review is open.');
+    this.openingReview = true;
+    try {
+      const selected = await vscode.window.showOpenDialog({ canSelectMany: false, canSelectFolders: false, openLabel: 'Review file', defaultUri: vscode.workspace.workspaceFolders?.[0]?.uri });
+      if (!selected?.[0]) { this.openingReview = false; return { status: 'cancelled' }; }
+      // Validate workspace containment before reporting that review was requested.
+      await this.document(selected[0].toString());
+      void this.presentStandaloneDocument(selected[0], 'Read, edit, and save when you are ready.').catch(error => {
+        void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not open the document.');
+      }).finally(() => { this.openingReview = false; });
+      return { status: 'requested' };
+    } catch (error) { this.openingReview = false; throw error; }
   }
 
   async listReviewDocuments(workspace?: string): Promise<{ workspace: string; files: string[]; truncated: boolean }> {
@@ -272,10 +313,10 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
     }),
     vscode.commands.registerCommand('devforge.search', () => host.openExperience()),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {
-      const query = await vscode.window.showInputBox({ prompt: 'Text to find in the workspace', ignoreFocusOut: true });
-      if (!query) return;
-      const outcome = await host.startStandaloneGuide(query);
-      if ('status' in outcome && outcome.status === 'error') void vscode.window.showWarningMessage('Could not open the DevForge standalone window.');
+      if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
+      const outcome = await host.standalone.open();
+      if (outcome.status === 'error') void vscode.window.showWarningMessage('Could not open the DevForge window. Microsoft Edge or Google Chrome is required.');
+      if (outcome.status === 'already_open') void vscode.window.showInformationMessage('The DevForge window is already open.');
     }),
     vscode.commands.registerCommand('devforge.startBridge', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before starting the DevForge bridge.'); return; }

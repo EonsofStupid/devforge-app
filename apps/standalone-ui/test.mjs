@@ -4,14 +4,15 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('standalone guide reports presentation and follows host state through a user-controlled search', async () => {
-  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3'];
-  const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', hidden: false, disabled: false, classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
+  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document'];
+  const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', value: '', hidden: false, disabled: false, classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
   const callbacks = {};
   const requestId = 'e3b0c442-98fc-4c14-9afb-f4c8996fb924';
   let state = { active: { request: { requestId, pattern: 'guided.find_replace', query: '<script>alert(1)</script>', replacement: 'after' }, step: 'explain', phase: 'awaiting_presentation' }, queued: 0 };
   const messages = [];
   const fetch = async (path, options = {}) => {
     assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
+    if (path === '/document') return { ok: true, async json() { return { active: null }; } };
     if (path === '/action') {
       const message = JSON.parse(options.body); messages.push(message);
       assert.equal(message.requestId, requestId);
@@ -22,7 +23,7 @@ test('standalone guide reports presentation and follows host state through a use
     } else if (path === '/close') messages.push({ type: 'close', ...JSON.parse(options.body), keepalive: options.keepalive });
     return { ok: true, async json() { return structuredClone(state); } };
   };
-  const context = vm.createContext({ document: { getElementById: id => elements[id] }, location: { hash: '#token=fixture-secret' }, window: { addEventListener(type, listener) { callbacks[type] = listener; } }, URLSearchParams, fetch, setInterval() {} });
+  const context = vm.createContext({ document: { getElementById: id => elements[id] }, DevForgeDocumentView: { create() { return { present() {}, isOpen() { return false; }, missing() {} }; } }, location: { hash: '#token=fixture-secret' }, window: { addEventListener(type, listener) { callbacks[type] = listener; } }, URLSearchParams, fetch, setInterval() {} });
   vm.runInContext(await readFile(new URL('./app.js', import.meta.url), 'utf8'), context);
   const waitFor = async predicate => { for (let i = 0; i < 50; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error('UI action did not settle'); };
   await waitFor(() => state.active.phase === 'presented' && !elements.next.disabled);
@@ -34,4 +35,40 @@ test('standalone guide reports presentation and follows host state through a use
   assert.equal(messages.at(-1).keepalive, true);
   elements.next.click(); await waitFor(() => !state.active);
   assert.ok(messages.some(message => message.action === 'finish'));
+});
+
+test('document structure parser preserves safe text and real heading offsets', async () => {
+  const context = vm.createContext({});
+  vm.runInContext(await readFile(new URL('./document-model.js', import.meta.url), 'utf8'), context);
+  const input = '# Plan\n\nFirst line\n\n```md\n# Not a heading\n```\n\n## Decision\n<script>alert(1)</script>\n';
+  const blocks = context.DevForgeDocumentModel.parse(input);
+  assert.deepEqual(Array.from(blocks.filter(block => block.kind === 'heading'), block => block.text), ['Plan', 'Decision']);
+  assert.equal(blocks.find(block => block.text === 'Decision').offset, input.indexOf('## Decision'));
+  assert.ok(blocks.some(block => block.text === '<script>alert(1)</script>'));
+  assert.ok(blocks.some(block => block.kind === 'code' && block.text === '# Not a heading'));
+});
+
+test('document view preserves edits, requires discard confirmation and reports save failures', async () => {
+  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel'];
+  function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, focus() {}, setSelectionRange() {}, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; } }; }
+  const elements = Object.fromEntries(ids.map(id => [`document-${id}`, element()]));
+  const doc = { getElementById: id => elements[id], createElement: () => element() };
+  let saves = 0, cancels = 0, shouldFail = true;
+  const context = vm.createContext({ document: doc, setTimeout, clearTimeout, Error });
+  vm.runInContext(await readFile(new URL('./document-model.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(await readFile(new URL('./document-view.js', import.meta.url), 'utf8'), context);
+  const view = context.DevForgeDocumentView.create({ async save() { saves++; if (shouldFail) throw new Error('Conflict: file changed.'); }, async cancel() { cancels++; } });
+  view.present({ requestId: 'r1', title: 'Plan', uri: 'file:///plan.md', content: '# Goal\nOriginal', version: 3 });
+  assert.equal(elements['document-dialog'].open, true);
+  assert.equal(elements['document-outline'].children[0].textContent, 'Goal');
+  elements['document-edit'].click();
+  elements['document-editor'].value = '# Goal\nRevised'; elements['document-editor'].input();
+  view.present({ requestId: 'r1', title: 'Plan', content: '# Goal\nOriginal', version: 3 });
+  assert.match(elements['document-editor'].value, /Revised/, 'Polling must not overwrite local edits');
+  elements['document-save'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(saves, 1); assert.equal(elements['document-dialog'].open, true); assert.match(elements['document-status'].textContent, /Conflict/);
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(cancels, 0); assert.equal(elements['document-warning'].hidden, false);
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(cancels, 1); assert.equal(elements['document-dialog'].open, false);
 });

@@ -36,6 +36,12 @@ dialog is modal within that webview, not an overlay over the entire workbench.
   a real browser exercised the standalone page against a local test host through
   all three steps. The actual browser-app launch and the browser-to-real-VS-Code
   click path were not automated together.
+- Version 0.1.6 opens the separate window without an editor input prompt. A real
+  browser connected to an isolated VS Code extension host displayed a workspace
+  document, edited it, and saved it through VS Code; the file and compact result
+  were verified. Automated host tests separately exercised the MCP request,
+  authorization, save, cancel and conflict checks. The complete real-client
+  Codex/Claude/ChatGPT-to-UI flow has not yet been validated.
 
 ## Boundaries and next work
 

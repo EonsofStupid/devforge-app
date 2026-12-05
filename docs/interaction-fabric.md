@@ -10,7 +10,7 @@ and returns an honest compact outcome.
 
 This document records the target architecture and the distinction between
 present behavior and future work. A first standalone browser-app window now
-exists for guided search, hosted by the VS Code adapter. It is not yet a fully
+supports guided search and single-document review, hosted by the VS Code adapter. It is not yet a fully
 independent installed application, an always-on-top overlay, or a connection to
 every client.
 
@@ -132,7 +132,7 @@ Neither a recommendation nor a UI signal authorizes an editor mutation.
 | Theia | Native extension and dialog adapter, or a separately verified VS Code extension host | Existing native Theia adapter is separate. The VSIX and any shared fabric integration have not been verified on Theia. |
 | Codex and Claude Desktop | Local MCP client connects to an authenticated engine/runtime and requests a known experience | Configuration and a local stdio relay exist; actual end-to-end client sessions remain unverified. |
 | ChatGPT | MCP Apps host may render an in-chat surface; an external or tunneled service may be needed for a custom app | The experimental draft app handles supplied text; it is not connected to IDE workspace files or verified inside ChatGPT. |
-| Separate desktop / web surface | A separate renderer using a local host adapter | First guided-search UI opens in an Edge/Chrome app window on Windows, served by the VS Code extension over authenticated loopback. It is not an always-on-top overlay or an independently installed runtime. |
+| Separate desktop / web surface | A separate renderer using a local host adapter | Guided search and single-document review open in an Edge/Chrome app window on Windows, served by the VS Code extension over authenticated loopback. It is not an always-on-top overlay or an independently installed runtime. |
 
 ## Evidence and acceptance
 

@@ -4,6 +4,10 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { GuidanceRuntime, type GuidanceAction, type GuidanceOutcome } from '../../../packages/interaction/guidance-runtime.js';
 
+export type StandaloneDocument = { kind: 'document.review'; schemaVersion: 1; requestId: string; uri: string; title: string; purpose: string; content: string; version: number };
+export type StandaloneDocumentOutcome = { status: string; changed?: boolean; uri?: string; version?: number; message?: string };
+type DocumentReview = { document: StandaloneDocument; save: (content: string, version: number) => Promise<StandaloneDocumentOutcome>; resolve: (outcome: StandaloneDocumentOutcome) => void; timeout: ReturnType<typeof setTimeout>; saving: boolean };
+
 /** A separately rendered local surface. The host owns this transport and its native actions. */
 export class StandaloneGuidance {
   private readonly runtime = new GuidanceRuntime(['ui.guided_find_replace', 'ide.find_in_files']);
@@ -14,7 +18,8 @@ export class StandaloneGuidance {
   private starting?: Promise<void>;
   private windowRequested = false;
   private notice?: string;
-  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>) {}
+  private documentReview?: DocumentReview;
+  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>, private readonly canStart: () => boolean = () => true, private readonly pickDocument?: () => Promise<{status: string}>) {}
 
   private remember(id: string, value: Record<string, unknown>): void {
     this.outcomes.set(id, value);
@@ -26,8 +31,18 @@ export class StandaloneGuidance {
     if (session?.request.requestId === requestId) return { requestId, status: 'active', step: session.step, phase: session.phase };
     return this.outcomes.get(requestId) ?? { requestId, status: 'unknown' };
   }
-  async request(query: string, replacement?: string): Promise<Record<string, unknown>> {
+  /** Open the separate surface without requiring an IDE-hosted prompt. */
+  async open(): Promise<Record<string, unknown>> {
     await this.start();
+    if (this.windowRequested) return { status: 'already_open' };
+    this.windowRequested = true;
+    try { await this.launch(`http://127.0.0.1:${this.port}/#token=${this.secret}`); return { status: 'requested' }; }
+    catch { this.windowRequested = false; return { status: 'error', reason: 'The DevForge window could not be opened.' }; }
+  }
+  async request(query: string, replacement?: string): Promise<Record<string, unknown>> {
+    if (this.documentReview) return { status: 'busy', reason: 'Finish the current document review first.' };
+    await this.start();
+    if (this.documentReview) return { status: 'busy', reason: 'Finish the current document review first.' };
     const requestId = randomUUID();
     const value = this.runtime.request({ requestId, pattern: 'guided.find_replace', query, replacement });
     if (value.status !== 'accepted' && value.status !== 'queued') return value;
@@ -43,6 +58,23 @@ export class StandaloneGuidance {
       }
     }
     return { requestId, status: value.status };
+  }
+  async reviewDocument(document: StandaloneDocument, save: DocumentReview['save']): Promise<StandaloneDocumentOutcome> {
+    if (this.documentReview || this.runtime.snapshot().active) return { status: 'busy', message: 'Finish the current review or guide first.' };
+    const outcome = new Promise<StandaloneDocumentOutcome>(resolve => {
+      const timeout = setTimeout(() => {
+        const pending = this.documentReview;
+        if (pending?.document.requestId === document.requestId && !pending.saving) this.finishDocument({ status: 'cancelled', message: 'Review timed out.' });
+      }, 600000);
+      this.documentReview = { document: { ...document }, save, resolve, timeout, saving: false };
+    });
+    const opened = await this.open();
+    if (opened.status === 'error') this.finishDocument({ status: 'error', message: 'The DevForge window could not be opened.' });
+    return outcome;
+  }
+  private finishDocument(outcome: StandaloneDocumentOutcome): void {
+    const pending = this.documentReview; if (!pending) return;
+    this.documentReview = undefined; clearTimeout(pending.timeout); pending.resolve(outcome);
   }
   private async start(): Promise<void> {
     if (this.server) return;
@@ -64,15 +96,66 @@ export class StandaloneGuidance {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'");
-    const staticFiles: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'] };
+    const staticFiles: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'], '/document-model.js': ['document-model.js', 'text/javascript; charset=utf-8'], '/document-view.js': ['document-view.js', 'text/javascript; charset=utf-8'] };
     try {
       if (req.method === 'GET' && req.url && staticFiles[req.url]) {
         const [file, type] = staticFiles[req.url]; res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(path.join(this.assets, file))); return;
       }
       if (!this.authorized(req)) { res.writeHead(403).end(); return; }
       if (req.method === 'GET' && req.url === '/state') { this.json(res, 200, { ...this.runtime.snapshot(), notice: this.notice }); return; }
+      if (req.method === 'GET' && req.url === '/document') {
+        if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
+        this.json(res, 200, { active: this.documentReview?.document ?? null }); return;
+      }
+      if (req.method === 'POST' && req.url === '/document/pick') {
+        if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
+        if (this.documentReview || this.runtime.snapshot().active) { this.json(res, 409, { message: 'Finish the current review or guide first.' }); return; }
+        if (!this.pickDocument) { this.json(res, 501, { message: 'Choosing a document is unavailable.' }); return; }
+        try { this.json(res, 200, await this.pickDocument()); } catch { this.json(res, 500, { message: 'Could not open the document.' }); }
+        return;
+      }
+      if (req.method === 'POST' && (req.url === '/document/save' || req.url === '/document/cancel')) {
+        if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req) { const data = Buffer.from(chunk); size += data.length; if (size > 4004096) { this.json(res, 413, { message: 'The document is too large.' }); return; } chunks.push(data); }
+        let data: unknown; try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { this.json(res, 400, { message: 'Invalid document request.' }); return; }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) { this.json(res, 400, { message: 'Invalid document request.' }); return; }
+        const values = data as Record<string, unknown>; const pending = this.documentReview;
+        if (!pending || values.requestId !== pending.document.requestId) { this.json(res, 409, { message: 'This review is no longer active.' }); return; }
+        if (pending.saving) { this.json(res, 409, { message: 'A save is already in progress.' }); return; }
+        if (req.url === '/document/cancel') {
+          if (Object.keys(values).some(key => key !== 'requestId')) { this.json(res, 400, { message: 'Invalid document request.' }); return; }
+          this.finishDocument({ status: 'cancelled' }); this.json(res, 200, { status: 'cancelled' }); return;
+        }
+        if (Object.keys(values).some(key => !['requestId', 'content', 'version'].includes(key)) || typeof values.content !== 'string' || values.content.length > 1000000 || values.version !== pending.document.version) { this.json(res, 409, { message: 'The review is no longer current or the document is too large.' }); return; }
+        pending.saving = true;
+        try {
+          const result = await pending.save(values.content, pending.document.version);
+          if (result.status !== 'saved') { this.json(res, 409, { status: 'error', message: result.message ?? 'The document could not be saved.' }); return; }
+          this.finishDocument(result); this.json(res, 200, result);
+        } catch (error) { this.json(res, 409, { status: 'error', message: error instanceof Error ? error.message : 'The document could not be saved.' }); }
+        finally { pending.saving = false; }
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/start') {
+        if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before starting a guide.' }); return; }
+        if (this.documentReview) { this.json(res, 409, { message: 'Finish the current document review first.' }); return; }
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req) { const data = Buffer.from(chunk); size += data.length; if (size > 16384) { this.json(res, 413, { message: 'The request is too large.' }); return; } chunks.push(data); }
+        let data: unknown; try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { this.json(res, 400, { message: 'Invalid guide request.' }); return; }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) { this.json(res, 400, { message: 'Invalid guide request.' }); return; }
+        const values = data as Record<string, unknown>;
+        if (Object.keys(values).some(key => key !== 'query' && key !== 'replacement') || typeof values.query !== 'string' || !values.query.trim() || values.query.length > 1000 || (values.replacement !== undefined && (typeof values.replacement !== 'string' || values.replacement.length > 1000))) { this.json(res, 400, { message: 'Enter text to find, up to 1,000 characters.' }); return; }
+        const requestId = randomUUID();
+        const result = this.runtime.request({ requestId, pattern: 'guided.find_replace', query: values.query, replacement: values.replacement });
+        if (result.status !== 'accepted' && result.status !== 'queued') { this.json(res, result.status === 'busy' ? 409 : 400, { message: 'reason' in result ? result.reason : 'The guide could not be started.' }); return; }
+        this.remember(requestId, { requestId, status: result.status });
+        this.notice = undefined;
+        this.json(res, 200, { requestId, status: result.status, ...this.runtime.snapshot() }); return;
+      }
       if (req.method === 'POST' && req.url === '/close') {
         this.windowRequested = false;
+        if (this.documentReview && !this.documentReview.saving) this.finishDocument({ status: 'cancelled', message: 'Review window closed.' });
         while (this.runtime.snapshot().active) { const closed = this.runtime.abort(this.runtime.snapshot().active!.request.requestId); this.record('outcome' in closed ? closed.outcome : undefined); }
         this.json(res, 200, { status: 'closed' }); return;
       }
@@ -96,5 +179,5 @@ export class StandaloneGuidance {
     } catch { if (!res.headersSent) res.writeHead(500).end(); else res.end(); }
   }
   private json(res: http.ServerResponse, status: number, data: object): void { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data)); }
-  dispose(): void { this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; }
+  dispose(): void { if (this.documentReview && !this.documentReview.saving) this.finishDocument({ status: 'cancelled', message: 'Review host closed.' }); this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; }
 }

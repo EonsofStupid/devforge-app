@@ -35,9 +35,11 @@ The guided Find and Replace presents the proposed terms and waits for the user
 to choose whether to open the native search. Its MCP acknowledgement means the
 guide was requested, not that a search or replacement was completed.
 
-On Windows with Edge or Chrome, press **Ctrl+Shift+Q** to open the standalone
-search guide directly, or run **DevForge: Open Standalone Search Guide**. It opens
-a separate browser-app window. `ui_start_guidance` requests that same guided
+On Windows with Edge or Chrome, press **Ctrl+Shift+Q** to open the separate
+DevForge window directly. Choose a workspace document there to read, navigate,
+edit and save, or start a guided search. `ui_review_workspace_document` lets an
+MCP client request a workspace plan or ADR review and receive the user's save or
+cancel outcome. `ui_start_guidance` requests the guided search
 experience over MCP and returns a request ID; `ui_guidance_status` reports its
 state and eventual outcome. The standalone window is a first portable surface,
 served by the running VS Code extension, and is not always-on-top. Its native
