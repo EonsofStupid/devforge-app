@@ -107,6 +107,7 @@ actual ownership or reuse problem rather than creating empty future folders.
 | `apps/vscode-extension/src/mcp-bridge.ts` | MCP tool registration and authenticated local HTTP boundary |
 | `apps/vscode-extension/src/bridge-pairing.ts` | VS Code secret storage, paired relay configuration and publication lifecycle |
 | `apps/vscode-extension/src/bridge-discovery.cjs` | Versioned encrypted endpoint announcement shared by host and relay |
+| `apps/vscode-extension/src/relay-install.cjs` and `relay-launcher.cjs` | Stable relay entry point and content-addressed runtime selection across compatible updates |
 | `apps/vscode-extension/src/stdio-proxy.cjs` | Local stdio-to-HTTP transport; no IDE operations or permission decisions |
 | `apps/vscode-extension/src/standalone.ts` | Local separate-window transport and review/guidance lifecycle |
 | `apps/standalone-ui/document-view.js` | Presentation and user choices for a single review |

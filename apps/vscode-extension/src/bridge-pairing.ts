@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import discovery from './bridge-discovery.cjs';
+import relayInstaller from './relay-install.cjs';
 import { McpBridge } from './mcp-bridge.js';
 
 /** Owns pairing state and endpoint announcements for the local VS Code host. */
@@ -25,6 +26,7 @@ export class BridgePairing {
 
   async start(): Promise<void> {
     const pairing = await this.credentials();
+    await this.installRelay();
     await this.bridge.start();
     await discovery.publish(pairing.file, pairing.key, this.bridge.config);
   }
@@ -34,8 +36,14 @@ export class BridgePairing {
     await this.start();
     return {
       command: process.execPath,
-      args: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'stdio-proxy.cjs').fsPath],
+      args: [vscode.Uri.joinPath(this.context.globalStorageUri, 'relay', 'relay-launcher.cjs').fsPath],
       env: { ELECTRON_RUN_AS_NODE: '1', DEVFORGE_DISCOVERY_FILE: pairing.file, DEVFORGE_PAIRING_KEY: pairing.key }
     };
+  }
+
+  private async installRelay(): Promise<void> {
+    const source = vscode.Uri.joinPath(this.context.extensionUri, 'dist').fsPath;
+    const target = vscode.Uri.joinPath(this.context.globalStorageUri, 'relay').fsPath;
+    await relayInstaller.install(source, target);
   }
 }

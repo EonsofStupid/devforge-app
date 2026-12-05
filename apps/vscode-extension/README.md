@@ -19,7 +19,10 @@ Paired Codex Configuration** and **DevForge: Copy Paired MCP Relay
 Configuration**. They can follow a restarted bridge after it is started again.
 The pairing key in the copied configuration is a secret. This is single-publisher
 local development, not per-client permissions or verified multi-window support.
-Extension updates may change the relay path and require recopying configuration.
+From 0.1.13 onward the relay path is stored outside the versioned extension
+directory. Copy an older paired configuration once more to migrate; subsequent
+compatible extension updates preserve that entry point. Moving VS Code, changing
+profiles or removing extension storage can still require re-pairing.
 
 For Codex, run **DevForge: Copy Codex MCP Configuration** and add the copied
 TOML entry to its configuration. For Claude Desktop, run **DevForge: Copy Claude

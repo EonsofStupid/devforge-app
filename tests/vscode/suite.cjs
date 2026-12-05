@@ -58,6 +58,8 @@ exports.run = async function run() {
   const pairedCodex = await api.pairedCodexConfig();
   assert.ok(pairedCodex.includes('[mcp_servers.devforge]') && pairedCodex.includes('DEVFORGE_DISCOVERY_FILE') && pairedCodex.includes('DEVFORGE_PAIRING_KEY'));
   assert.equal(firstPair.env.DEVFORGE_PAIRING_KEY, secondPair.env.DEVFORGE_PAIRING_KEY, 'Pairing survives a bridge restart');
+  assert.equal(firstPair.args[0], secondPair.args[0], 'Relay entry point stays stable across bridge starts');
+  assert.ok(!firstPair.args[0].includes('eonsofstupid.devforge-0.'), 'Relay is not installed under the versioned VSIX directory');
   assert.notEqual(api.bridge.config.headers.Authorization, firstBridgeToken, 'Bridge token rotates on restart');
   assert.notEqual(await fs.readFile(firstPair.env.DEVFORGE_DISCOVERY_FILE, 'utf8'), firstAnnouncement);
   const config = api.bridge.config;

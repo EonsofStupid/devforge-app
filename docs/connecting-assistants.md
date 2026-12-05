@@ -88,8 +88,12 @@ secret storage and copied into client configuration. Treat that configuration
 as a secret: anyone with it can access this local bridge. This is not per-client
 authorization. The announcement represents the most recent publisher; concurrent
 VS Code windows and workspace selection are not supported safely. The bridge is
-opt-in and must be started again after VS Code restarts. Extension updates can
-change the relay path and require copying configuration again. A local plugin package and actual
+opt-in and must be started again after VS Code restarts. Starting with 0.1.13,
+the relay entry point lives in stable extension storage; compatible updates
+switch content-addressed relay assets while preserving that entry point. A
+configuration copied from 0.1.12 or earlier must be recopied once to migrate.
+Moving VS Code, changing profiles, deleting extension storage, or changing its
+runtime executable can still require re-pairing. A local plugin package and actual
 desktop client integrations still need implementation and end-to-end validation.
 
 OpenAI documents both [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)
