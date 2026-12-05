@@ -8,6 +8,7 @@ import { getInteraction, interactionIds, type InteractionId } from '../../../pac
 import { McpBridge } from './mcp-bridge.js';
 import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
 import { BridgePairing } from './bridge-pairing.js';
+import { WorkspaceReplace } from './workspace-replace.js';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
@@ -26,6 +27,9 @@ export class DevForgeHost implements vscode.Disposable {
   private ready = false;
   private pendingLearning?: InteractionId;
   private pendingGuides: { query: string; replacement?: string }[] = [];
+  private readonly workspaceReplace = new WorkspaceReplace();
+  private pendingReplace?: Awaited<ReturnType<WorkspaceReplace['create']>>;
+  private replaceOutcome: Record<string, unknown> = { status: 'idle' };
   private readonly pairing: BridgePairing;
   constructor(private readonly context: vscode.ExtensionContext) {
     this.pairing = new BridgePairing(context, this.bridge);
@@ -191,6 +195,21 @@ export class DevForgeHost implements vscode.Disposable {
     return { status: 'shown' }; // opening native search is not replacement execution
   }
 
+  async previewWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
+    const preview = await this.workspaceReplace.create(query, replacement, scope);
+    this.pendingReplace = preview;
+    this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
+    await this.openExperience();
+    if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
+    return this.replaceOutcome;
+  }
+  workspaceReplaceStatus(id: string): Record<string, unknown> { return this.replaceOutcome.previewId === id ? this.replaceOutcome : { status: 'not_found', previewId: id }; }
+  async requestWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
+    const answer = await vscode.window.showInformationMessage('An assistant wants to scan the open project for a replacement preview. No files will be changed.', { modal: true, detail: `Find: ${query.slice(0, 100)}\nScope: ${scope || 'Entire project'}` }, 'Preview');
+    if (answer !== 'Preview') return { status: 'declined' };
+    return this.previewWorkspaceReplace(query, replacement, scope);
+  }
+
   async openExperience(): Promise<void> {
     if (this.panel) { this.panel.reveal(vscode.ViewColumn.Active); return; }
     const panel = this.panel = vscode.window.createWebviewPanel('devforge.workspace', 'DevForge', vscode.ViewColumn.Active, {
@@ -201,7 +220,7 @@ export class DevForgeHost implements vscode.Disposable {
     const nonce = randomBytes(16).toString('hex');
     panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
     panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
-    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; const id = this.replaceOutcome.previewId; if (typeof id === 'string' && this.workspaceReplace.cancel(id)) this.replaceOutcome = { status: 'cancelled', previewId: id }; this.pendingReplace = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
   }
 
   async showLearning(interactionId: string): Promise<void> {
@@ -293,6 +312,7 @@ export class DevForgeHost implements vscode.Disposable {
         if (this.current) this.post({ type: 'document', ...this.current });
         if (this.pendingLearning) { this.post({ type: 'learning', interaction: getInteraction(this.pendingLearning) }); this.pendingLearning = undefined; }
         for (const guide of this.pendingGuides.splice(0)) this.post({ type: 'searchGuide', ...guide });
+        if (this.pendingReplace) { this.post({ type: 'replacePreview', preview: this.pendingReplace }); this.pendingReplace = undefined; }
       } else if (msg.type === 'openDocument') {
         if (this.current || this.pending || this.openingReview) throw new Error('Finish or close the current review first.');
         this.openingReview = true;
@@ -323,6 +343,19 @@ export class DevForgeHost implements vscode.Disposable {
           this.post({ type: 'saved', uri: doc.uri.toString(), version: doc.version, changed });
           this.finish({ status: 'saved', uri: doc.uri.toString(), version: doc.version, changed });
         } finally { this.saving = false; }
+      } else if (msg.type === 'replacePreviewRequest') {
+        if (typeof msg.query !== 'string' || typeof msg.replacement !== 'string' || typeof msg.scope !== 'string') throw new Error('Invalid preview request.');
+        await this.previewWorkspaceReplace(msg.query, msg.replacement, msg.scope);
+      } else if (msg.type === 'replaceFile') {
+        if (typeof msg.id !== 'string' || typeof msg.index !== 'number') throw new Error('Invalid file request.');
+        this.post({ type: 'replaceFile', file: this.workspaceReplace.file(msg.id, msg.index) });
+      } else if (msg.type === 'replaceApply') {
+        if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
+        try { this.replaceOutcome = { ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
+        catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; throw error; }
+      } else if (msg.type === 'replaceCancel') {
+        if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
+        if (this.workspaceReplace.cancel(msg.id)) this.replaceOutcome = { status: 'cancelled', previewId: msg.id };
       } else if (msg.type === 'nativeSearch') {
         if (typeof msg.query !== 'string' || (msg.replace !== undefined && typeof msg.replace !== 'string')) throw new Error('Invalid search request.');
         await this.searchInWorkspace(msg.query, msg.replace as string | undefined);

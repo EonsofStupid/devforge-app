@@ -1,0 +1,116 @@
+import * as vscode from 'vscode';
+import * as path from 'node:path';
+import { realpath, stat, readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+
+type Entry = { uri: vscode.Uri; path: string; version: number; before: string; after: string; count: number };
+type Preview = { id: string; query: string; replacement: string; scope: string; entries: Entry[]; incomplete: boolean; skipped: number; excluded: number };
+const LIMIT = 500;
+const MAX_SIZE = 1000000;
+
+/** Literal, case-sensitive replacement. This is deliberately not semantic rename. */
+export class WorkspaceReplace {
+  private preview?: Preview;
+
+  async create(query: string, replacement: string, scope = '') {
+    this.preview = undefined;
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace first.');
+    if (!query || query.length > 1000 || replacement.length > 1000) throw new Error('Enter a search term up to 1,000 characters.');
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folders.length !== 1 || folders[0].uri.scheme !== 'file') throw new Error('Open one local project folder to preview changes.');
+    const folder = folders[0];
+    const parts = scope.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (scope.startsWith('/') || /^[a-z]:/i.test(scope) || parts.some(p => p === '..' || p === '.' || /[*?{}\[\]]/.test(p))) throw new Error('Use a project-relative file or folder path.');
+    const prefix = parts.join('/');
+    let pattern = '**/*';
+    if (prefix) {
+      const target = vscode.Uri.joinPath(folder.uri, ...parts);
+      const info = await stat(target.fsPath);
+      pattern = info.isDirectory() ? `${prefix}/**/*` : prefix;
+    }
+    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, pattern), '**/{.git,node_modules}/**', LIMIT + 1);
+    let incomplete = uris.length > LIMIT;
+    const base = await realpath(folder.uri.fsPath);
+    const entries: Entry[] = [];
+    let skipped = 0;
+    let excluded = 0;
+    let scannedCharacters = 0;
+    let totalMatches = 0;
+    for (const uri of uris.slice(0, LIMIT)) {
+      const relative = path.relative(folder.uri.fsPath, uri.fsPath).split(path.sep).join('/');
+      if (prefix && relative !== prefix && !relative.startsWith(prefix + '/')) continue;
+      if (relative.startsWith('.ai/sessions/') || relative.startsWith('.ai/experiments/')) { excluded++; continue; }
+      try {
+        const resolved = await realpath(uri.fsPath);
+        const rel = path.relative(base, resolved);
+        if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) { skipped++; continue; }
+        if ((await stat(uri.fsPath)).size > MAX_SIZE) { skipped++; continue; }
+        const bytes = await readFile(uri.fsPath);
+        if (bytes.includes(0)) { excluded++; continue; }
+        try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { excluded++; continue; }
+        const doc = await vscode.workspace.openTextDocument(uri);
+        const before = doc.getText();
+        if (before.length > MAX_SIZE) { skipped++; continue; }
+        scannedCharacters += before.length;
+        if (scannedCharacters > 10000000) { incomplete = true; break; }
+        let count = 0; let offset = 0;
+        while ((offset = before.indexOf(query, offset)) !== -1) {
+          count++; offset += query.length;
+          if (totalMatches + count > 10000) break;
+        }
+        if (totalMatches + count > 10000 || before.length + count * (replacement.length - query.length) > 10000000) { incomplete = true; break; }
+        totalMatches += count;
+        if (count) entries.push({ uri, path: relative, version: doc.version, before, after: before.split(query).join(replacement), count });
+      } catch { skipped++; }
+    }
+    entries.sort((a, b) => a.path.localeCompare(b.path));
+    const preview = this.preview = { id: randomUUID(), query, replacement, scope: prefix, entries, incomplete, skipped, excluded };
+    return this.summary(preview);
+  }
+
+  private summary(p: Preview) {
+    return { id: p.id, query: p.query, replacement: p.replacement, scope: p.scope, incomplete: p.incomplete, skipped: p.skipped, excluded: p.excluded,
+      files: p.entries.map(({ path, count }) => ({ path, count })), matches: p.entries.reduce((n, e) => n + e.count, 0) };
+  }
+  file(id: string, index: number) {
+    const p = this.preview;
+    if (!p || p.id !== id || !Number.isInteger(index) || !p.entries[index]) throw new Error('This preview is no longer available.');
+    const e = p.entries[index];
+    return { id, index, path: e.path, count: e.count, before: e.before, after: e.after };
+  }
+  cancel(id: string): boolean {
+    if (!this.preview || this.preview.id !== id) return false;
+    this.preview = undefined;
+    return true;
+  }
+  async apply(id: string) {
+    const p = this.preview;
+    if (!p || p.id !== id) throw new Error('This preview is no longer available.');
+    // One-shot, including on failure; callers must preview again.
+    this.preview = undefined;
+    if (!vscode.workspace.isTrusted || p.incomplete || p.skipped || !p.entries.length) throw new Error('The preview is incomplete or empty. Review a complete preview first.');
+    // Check for newly created matching files as well as changes to known files.
+    const verifier = new WorkspaceReplace();
+    await verifier.create(p.query, p.replacement, p.scope);
+    const fresh = verifier.preview!;
+    if (fresh.incomplete || fresh.skipped || fresh.entries.length !== p.entries.length || fresh.entries.some((entry, i) => entry.uri.toString() !== p.entries[i].uri.toString() || entry.before !== p.entries[i].before || entry.version !== p.entries[i].version)) throw new Error('The project changed since the preview. Preview again.');
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder || (vscode.workspace.workspaceFolders?.length !== 1)) throw new Error('The project changed; preview again.');
+    const base = await realpath(folder.uri.fsPath);
+    const docs: vscode.TextDocument[] = [];
+    for (const e of p.entries) {
+      const target = await realpath(e.uri.fsPath); const rel = path.relative(base, target);
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error('A file is no longer inside the project. Preview again.');
+      const doc = await vscode.workspace.openTextDocument(e.uri);
+      if (doc.version !== e.version || doc.getText() !== e.before) throw new Error(`${e.path} changed since the preview. Preview again.`);
+      docs.push(doc);
+    }
+    // Recheck all versions after asynchronous reads, immediately before the native edit.
+    if (!vscode.workspace.isTrusted || docs.some((doc, i) => doc.version !== p.entries[i].version || doc.getText() !== p.entries[i].before)) throw new Error('A file changed since the preview. Preview again.');
+    const edit = new vscode.WorkspaceEdit();
+    for (let i = 0; i < docs.length; i++) edit.replace(docs[i].uri, new vscode.Range(docs[i].positionAt(0), docs[i].positionAt(p.entries[i].before.length)), p.entries[i].after);
+    if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code did not apply the changes.');
+    const verified = docs.every((doc, i) => doc.getText() === p.entries[i].after);
+    return { status: verified ? 'applied' : 'verification_failed', files: docs.length, matches: p.entries.reduce((n, e) => n + e.count, 0), persisted: false };
+  }
+}

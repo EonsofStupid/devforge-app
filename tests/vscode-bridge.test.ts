@@ -32,6 +32,9 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
         assert.ok(tools.some(tool => tool.name === 'ui_present_document'));
         assert.ok(tools.some(tool => tool.name === 'ui_review_adr'));
         assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
+        assert.ok(tools.some(tool => tool.name === 'ide_preview_workspace_replace'));
+        const absentReplace = await client.callTool({ name: 'ide_preview_workspace_replace', arguments: { query: 'a', replacement: 'b' } });
+        assert.equal((absentReplace.structuredContent as { status: string }).status, 'unsupported');
         assert.ok(tools.some(tool => tool.name === 'ide_guide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_review_workspace_file'));
         assert.ok(tools.some(tool => tool.name === 'ide_execute_intent'));

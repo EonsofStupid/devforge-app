@@ -36,6 +36,13 @@
   let guideQueue: { query: string; replacement?: string }[] = [];
   let guideQuery = '';
   let guideReplacement: string | undefined;
+  let replaceDialog: HTMLDialogElement;
+  let scope = '';
+  let replaceBusy = false;
+  let replaceError = '';
+  let replacePreview: { id: string; query: string; replacement: string; incomplete: boolean; skipped: number; excluded: number; matches: number; files: {path: string; count: number}[] } | undefined;
+  let replaceFile: { id: string; index: number; path: string; count: number; before: string; after: string } | undefined;
+  let replaceConfirm = false;
 
   $: changed = documentText !== savedText;
   $: previewBlocks = parsePreview(documentText);
@@ -71,6 +78,19 @@
   function search() {
     if (!query.trim()) { error = 'Enter text to find first.'; return; }
     error = ''; send({ type: 'nativeSearch', query, replace: replacement });
+  }
+  function previewReplace() {
+    if (!query) { replaceError = 'Enter the text to find.'; return; }
+    replaceError = ''; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false; replaceBusy = true;
+    send({ type: 'replacePreviewRequest', query, replacement, scope });
+  }
+  function chooseReplaceFile(index: number) {
+    if (!replacePreview || index < 0 || index >= replacePreview.files.length) return;
+    replaceFile = undefined; send({ type: 'replaceFile', id: replacePreview.id, index });
+  }
+  function invalidateReplace() {
+    if (replacePreview) send({type: 'replaceCancel', id: replacePreview.id});
+    replacePreview = undefined; replaceFile = undefined; replaceConfirm = false;
   }
   function showLearning(id: typeof learningId) {
     learningId = id; learningSession++; learningDialog.showModal();
@@ -122,7 +142,18 @@
         documentVersion = message.version; savedText = documentText; saving = false; confirmDiscard = false;
         status = 'Saved to your workspace.';
       } else if (message.type === 'error' && typeof message.message === 'string') {
-        saving = false; error = message.message;
+        saving = false; replaceBusy = false; replaceError = message.message; error = message.message;
+      } else if (message.type === 'replacePreview' && message.preview) {
+        replaceBusy = false; replaceError = ''; replaceConfirm = false; replacePreview = message.preview;
+        query = message.preview.query; replacement = message.preview.replacement; scope = message.preview.scope;
+        await tick(); if (!replaceDialog.open) replaceDialog.showModal();
+        if (replacePreview?.files.length) chooseReplaceFile(0); else replaceFile = undefined;
+      } else if (message.type === 'replaceFile' && message.file?.id === replacePreview?.id) {
+        replaceFile = message.file;
+      } else if (message.type === 'replaceApplied') {
+        replaceBusy = false; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false;
+        if (message.outcome.status === 'applied') { replaceError = ''; status = `Applied ${message.outcome.matches} replacements in ${message.outcome.files} files. Save in VS Code when ready.`; replaceDialog.close(); }
+        else replaceError = 'The editor could not verify every change. Inspect the files in VS Code.';
       } else if (message.type === 'operation' && typeof message.message === 'string') {
         status = message.message; error = '';
       } else if (message.type === 'learning' && message.interaction && ['did-you-know.undo', 'did-you-know.semantic-rename', 'knowledge-drop.find-replace', 'knowledge-drop.review-document'].includes(message.interaction.id)) {
@@ -180,7 +211,8 @@
           <div class="card-icon cyan">⌕</div>
           <div class="card-copy"><div class="card-kicker">FIND &amp; REPLACE</div><h2>Explore your codebase</h2><p>Open the editor’s workspace search with your terms ready. Review matches in the IDE before you make changes.</p>
             <div class="fields"><label><span>Find</span><input placeholder="Text to find" bind:value={query} on:keydown={event => event.key === 'Enter' && search()} /></label><label><span>Replace with <em>optional</em></span><input placeholder="Replacement text" bind:value={replacement} on:keydown={event => event.key === 'Enter' && search()} /></label></div>
-            <button class="secondary-button" on:click={search}>Open workspace search <span>↗</span></button>
+            <button class="primary-button" on:click={() => { replaceDialog.showModal(); previewReplace(); }}>Preview changes <span>→</span></button>
+            <button class="secondary-button" on:click={search}>Open VS Code search <span>↗</span></button>
             <button class="inline-lesson" on:click={() => showLearning('knowledge-drop.find-replace')}>Learn about Find and Replace →</button>
           </div>
           <Tooltip id="search-tip" label="Help with Find and Replace" text="Search finds matching text. Review the matches in your editor before choosing whether to replace anything." />
@@ -198,6 +230,25 @@
     <footer><span>DEVFORGE</span><span>A little more clarity, one step at a time.</span></footer>
   </main>
 </div>
+
+<dialog class="replace-dialog" bind:this={replaceDialog} on:close={() => { if (replacePreview && !replaceBusy) send({type: 'replaceCancel', id: replacePreview.id}); replacePreview = undefined; replaceFile = undefined; }} aria-labelledby="replace-title">
+  <div class="modal-heading"><div><div class="eyebrow"><span></span> WORKSPACE REVIEW</div><h2 id="replace-title">Find and replace with confidence</h2><p>Preview exact text changes across your project before anything is edited.</p></div><button class="icon-button" aria-label="Close replacement review" on:click={() => replaceDialog.close()}>×</button></div>
+  <div class="replace-body">
+    <div class="replace-fields"><label>Find <input bind:value={query} disabled={replaceBusy} on:input={invalidateReplace} /></label><label>Replace with <input bind:value={replacement} disabled={replaceBusy} on:input={invalidateReplace} /></label><label>Limit to file or folder <input placeholder="Entire project" bind:value={scope} disabled={replaceBusy} on:input={invalidateReplace} /></label><button class="secondary-button" disabled={replaceBusy} on:click={previewReplace}>{replaceBusy ? 'Scanning…' : 'Refresh preview'}</button></div>
+    <p class="replace-hint">Exact, case-sensitive text. Leave the scope empty for the whole project. Changes appear in the editor and are not automatically saved.</p>
+    {#if replaceError}<div class="notice error" role="alert">{replaceError}</div>{/if}
+    {#if replacePreview}
+      <div class="replace-summary" role="status"><strong>{replacePreview.matches} matches</strong> across <strong>{replacePreview.files.length} files</strong>. No files changed. {#if replacePreview.excluded}<span>{replacePreview.excluded} binary, non-UTF-8, or private session files excluded.</span>{/if}{#if replacePreview.incomplete || replacePreview.skipped}<span>Scan incomplete: {replacePreview.skipped} files could not be scanned{replacePreview.incomplete ? '; a scan limit was reached' : ''}. Narrow the scope before applying.</span>{/if}</div>
+      {#if replacePreview.files.length}
+        <div class="replace-layout"><nav aria-label="Files with matches"><strong>FILES</strong>{#each replacePreview.files as file, index}<button class:selected={replaceFile?.index === index} on:click={() => chooseReplaceFile(index)}>{file.path}<small>{file.count} matches</small></button>{/each}</nav>
+          <section class="replace-detail">{#if replaceFile}<div class="replace-file-title"><strong>{replaceFile.path}</strong><span>File {replaceFile.index + 1} of {replacePreview.files.length}</span></div><div class="compare"><div><h3>Before</h3><pre>{replaceFile.before}</pre></div><div><h3>After</h3><pre>{replaceFile.after}</pre></div></div><div class="replace-nav"><button class="ghost-button" disabled={replaceFile.index === 0} on:click={() => chooseReplaceFile(replaceFile!.index - 1)}>← Previous file</button><button class="ghost-button" disabled={replaceFile.index + 1 >= replacePreview.files.length} on:click={() => chooseReplaceFile(replaceFile!.index + 1)}>Next file →</button></div>{:else}<p>Loading file…</p>{/if}</section>
+        </div>
+      {:else}<p>No matches found in the scanned files.</p>{/if}
+      {#if replaceConfirm}<div class="discard" role="alert">Apply all {replacePreview.matches} replacements in {replacePreview.files.length} files? <button on:click={() => { replaceBusy = true; send({type: 'replaceApply', id: replacePreview!.id}); }}>Yes, apply these changes</button> <button on:click={() => replaceConfirm = false}>Keep reviewing</button></div>{/if}
+      <div class="modal-footer"><button class="ghost-button" on:click={search}>Open VS Code search ↗</button><button class="primary-button" disabled={replaceBusy || replacePreview.incomplete || replacePreview.skipped > 0 || !replacePreview.files.length} on:click={() => replaceConfirm = true}>Apply all reviewed changes</button></div>
+    {/if}
+  </div>
+</dialog>
 
 <dialog class="review-dialog" bind:this={reviewDialog} on:cancel|preventDefault={reviewClose} on:close={showNextDialog} aria-labelledby="review-title">
   <div class="modal-heading"><div><div class="eyebrow"><span></span> YOUR REVIEW SPACE</div><h2 id="review-title">{documentTitle || 'Review document'}</h2><p>{documentPurpose}</p></div><button class="icon-button" aria-label="Close review" on:click={reviewClose}>×</button></div>
@@ -229,6 +280,7 @@
 </dialog>
 
 <style>
+  .replace-dialog{width:min(1200px,95vw);max-width:none;max-height:92vh;overflow:auto}.replace-body{padding:0 28px 20px}.replace-fields{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:10px;align-items:end}.replace-fields label{color:#ccd2df;font-size:12px}.replace-fields input{display:block;width:100%;margin-top:6px;background:#10151f;color:#fff;border:1px solid #ffffff33;border-radius:6px;padding:10px}.replace-hint{color:#a9adbf;font-size:12px}.replace-summary{padding:12px;background:#293046;border-radius:7px}.replace-summary span{display:block;color:#ffd595;margin-top:6px}.replace-layout{display:grid;grid-template-columns:240px minmax(0,1fr);border:1px solid #ffffff22;margin:14px 0;border-radius:8px;min-height:300px;max-height:48vh;overflow:hidden}.replace-layout nav{overflow:auto;background:#131722;padding:12px}.replace-layout nav strong{font-size:10px;color:#aaa1d1}.replace-layout nav button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;background:transparent;color:#d5d9e6;border:0;padding:10px;border-radius:5px}.replace-layout nav button.selected{background:#40385d}.replace-layout nav small{display:block;color:#9ca6ba}.replace-detail{min-width:0;overflow:auto;padding:12px}.replace-file-title,.replace-nav{display:flex;justify-content:space-between;gap:10px;margin-bottom:10px}.compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}.compare>div{min-width:0}.compare h3{font-size:12px;margin:5px 0}.compare pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;background:#33212a;border-left:3px solid #f09396;padding:12px;font:12px/1.5 monospace}.compare>div+div pre{background:#19352f;border-color:#7bd9aa}.replace-nav{margin-top:12px}@media(max-width:700px){.replace-fields{grid-template-columns:1fr 1fr}.replace-layout{grid-template-columns:1fr;max-height:none}.replace-layout nav{max-height:150px}.compare{grid-template-columns:1fr}}
   :global(*){box-sizing:border-box} :global(body){margin:0;background:#10131c;color:#edf1fa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px} :global(button),:global(input),:global(textarea),:global(select){font:inherit} :global(button){cursor:pointer} :global(button:focus-visible),:global(input:focus-visible),:global(select:focus-visible),:global(textarea:focus-visible){outline:2px solid #ab9bff;outline-offset:3px}
   .app-shell{min-height:100vh;background:radial-gradient(ellipse at 17% 0%,#29223f 0%,transparent 32%),radial-gradient(ellipse at 100% 80%,#142637 0%,transparent 36%),#10131c}.topbar{height:76px;border-bottom:1px solid #ffffff14;display:flex;align-items:center;justify-content:space-between;padding:0 6.3%}.brand,.top-right{display:flex;align-items:center;gap:13px}.brand-mark{width:38px;height:38px;border-radius:11px;background:#ae9bff;color:#151122;display:grid;place-items:center;font-size:22px;font-weight:800;position:relative}.brand-mark span{font-size:9px;position:absolute;right:4px;top:3px}.brand strong{display:block;font-size:17px;letter-spacing:-.4px}.brand small{font-size:9px;color:#9c9fb0;letter-spacing:.12em}.top-right{gap:12px}.workspace-name,.editor-tag{font-size:12px;color:#b4bacb;padding:8px 12px;border:1px solid #ffffff1a;border-radius:8px}.online-dot{display:inline-block;width:7px;height:7px;background:#73d7b7;border-radius:50%;margin-right:7px}
   main{max-width:1380px;margin:auto;padding:66px 6.3% 30px}.intro{margin-bottom:42px}.eyebrow,.section-label,.card-kicker{font-size:10px;font-weight:700;letter-spacing:.14em;color:#aaa1d1}.eyebrow span{display:inline-block;width:16px;height:2px;background:#b19fff;vertical-align:middle;margin-right:8px}.intro h1{font-size:clamp(32px,4.2vw,52px);letter-spacing:-.045em;line-height:1.05;margin:17px 0 12px}.intro p{font-size:16px;color:#a9adbf;margin:0}.workspace-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,.8fr);gap:30px}.section-label{display:flex;justify-content:space-between;color:#83899d;margin:0 0 13px}.primary{min-width:0}.action-card,.knowledge-card,.lesson-card{border:1px solid #ffffff16;background:#1a1e2bd9;border-radius:14px}.action-card{display:flex;gap:18px;padding:26px;margin-bottom:16px;position:relative}.card-icon{width:46px;height:46px;flex:0 0 46px;border-radius:12px;display:grid;place-items:center;font-size:24px}.lilac{background:#9e8fee24;color:#c5b9ff}.cyan{background:#52bdc920;color:#83dce1}.card-copy{flex:1;min-width:0}.card-kicker{font-size:10px;color:#aca3d9}.card-copy h2{font-size:20px;margin:8px 0;letter-spacing:-.03em}.card-copy p,.knowledge-card p,.lesson-card p{color:#a9adbf;line-height:1.65;margin:0 0 18px;max-width:650px}.icon-button{border:1px solid #ffffff25;border-radius:50%;width:27px;height:27px;color:#b9bdd0;background:transparent;flex:0 0 auto}.icon-button:hover{border-color:#b7a8ff;color:#fff}.primary-button,.secondary-button,.ghost-button{border-radius:7px;padding:11px 15px;font-weight:650;border:1px solid transparent}.primary-button{background:#b3a4ff;color:#151222}.primary-button:hover{background:#ccbeff}.primary-button:disabled{opacity:.5;cursor:not-allowed}.primary-button span,.secondary-button span,.text-link span{margin-left:18px}.secondary-button{background:#242c3b;color:#eef4ff;border-color:#ffffff20}.secondary-button:hover{background:#303b4f}.ghost-button{background:transparent;color:#cdd0dc;border-color:#ffffff22}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}.fields label span{display:block;color:#d0d3df;font-size:11px;font-weight:600;margin:0 0 7px}.fields em{font-style:normal;color:#7f8798;font-weight:400}.fields input{width:100%;background:#10151f;border:1px solid #ffffff21;border-radius:7px;padding:11px;color:#f4f7ff}.fields input::placeholder{color:#6d7688}

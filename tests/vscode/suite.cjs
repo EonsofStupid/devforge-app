@@ -47,6 +47,35 @@ exports.run = async function run() {
   assert.equal((await relativeReview).status, 'cancelled');
   const search = await api.searchInWorkspace('Saved via DevForge', 'Updated');
   assert.equal(search.status, 'shown', 'Opens the native workspace search UI without applying changes');
+  {
+  await fs.writeFile(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'second.md'), 'Saved via DevForge again.\n');
+  const proposal = await api.workspaceReplace.create('Saved via DevForge', 'Updated');
+  assert.equal(proposal.matches, 2);
+  assert.equal(proposal.files.length, 2);
+  assert.match(document.getText(), /Saved via DevForge/, 'Preview does not mutate');
+  assert.match(api.workspaceReplace.file(proposal.id, 0).after, /Updated/);
+  const applied = await api.workspaceReplace.apply(proposal.id);
+  assert.equal(applied.status, 'applied');
+  assert.match(document.getText(), /Updated/, 'Native edit changes the open document');
+  assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Applying does not itself save');
+  await assert.rejects(() => api.workspaceReplace.apply(proposal.id), /no longer available/);
+  const stale = await api.workspaceReplace.create('Updated', 'Changed');
+  const intervening = new vscode.WorkspaceEdit();
+  intervening.insert(document.uri, new vscode.Position(0, 0), 'Intervening edit\n');
+  assert.equal(await vscode.workspace.applyEdit(intervening), true);
+  await assert.rejects(() => api.workspaceReplace.apply(stale.id), /changed since the preview/);
+  const scoped = await api.workspaceReplace.create('Updated', 'Final', 'second.md');
+  assert.equal(scoped.files.length, 1);
+  assert.equal(scoped.files[0].path, 'second.md');
+  const changedSet = await api.workspaceReplace.create('Updated', 'Final');
+  await fs.writeFile(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'added.md'), 'Updated\n');
+  await assert.rejects(() => api.workspaceReplace.apply(changedSet.id), /changed since the preview/);
+  await fs.unlink(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'added.md'));
+  await assert.rejects(() => api.workspaceReplace.create('Updated', 'Final', '../outside'), /project-relative/);
+  const restore = new vscode.WorkspaceEdit();
+  restore.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), '# Revised plan\n\nSaved via DevForge.\n');
+  assert.equal(await vscode.workspace.applyEdit(restore), true);
+  }
   await api.bridge.start();
   const firstPair = await api.pairedRelayConfig();
   const firstBridgeToken = api.bridge.config.headers.Authorization;

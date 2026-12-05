@@ -92,3 +92,31 @@ Theia VSIX compatibility and actual Codex and Claude Desktop client connections
 have not yet been verified. The included connector has been tested through the
 real VS Code extension host with an MCP client. See the repository documentation
 for detailed setup, the separate experimental ChatGPT app, and limitations.
+
+# Workspace replacement preview
+
+In a trusted, single-folder local workspace, open **DevForge: Open Workspace**,
+enter literal text and choose **Preview changes**. Optionally enter a
+project-relative file or folder, then refresh. Navigate the affected files,
+compare before and after, and explicitly confirm the group to apply it. Edits
+use VS Code's workspace edit and remain unsaved unless editor settings save them.
+Open native Find and Replace from the same view for VS Code's search features.
+
+The connected MCP tool `ide_preview_workspace_replace` asks for local consent,
+then opens this review. `ide_workspace_replace_status` accepts its preview ID.
+The assistant cannot approve or apply the change through these tools. The current
+review is a modal **inside the DevForge VS Code webview**, not the separate
+window. The existing separate window still offers its native-search guide.
+
+Search is case-sensitive literal text only, and scans at most 500 files of up
+to 1 MB each, 10 million text characters total, and 10,000 matches. `.git`,
+`node_modules`, binary, non-UTF-8 and private `.ai`
+session/experiment files are excluded. If a scan hits its limit or encounters
+an inaccessible or oversized file, application is disabled; narrow the scope.
+No regex, semantic rename, individual-match selection, benchmark, or guarantee
+of unsaved-file persistence is provided. An editor document changed since the
+preview invalidates the entire group; preview again. Outside processes may race
+editor events, so inspect the changes and use version control as usual.
+The implementation uses VS Code's documented
+[`findFiles`, document, and workspace edit APIs](https://code.visualstudio.com/api/references/vscode-api)
+and its [workspace search command](https://code.visualstudio.com/api/references/commands).
