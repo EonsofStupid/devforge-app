@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { getInteraction, interactionIds, type InteractionId } from '../../../packages/interaction/catalog.js';
 import { McpBridge } from './mcp-bridge.js';
 import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
-import discovery from './bridge-discovery.cjs';
+import { BridgePairing } from './bridge-pairing.js';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
@@ -26,8 +26,9 @@ export class DevForgeHost implements vscode.Disposable {
   private ready = false;
   private pendingLearning?: InteractionId;
   private pendingGuides: { query: string; replacement?: string }[] = [];
-  private pairing?: Promise<{ file: string; key: string }>;
+  private readonly pairing: BridgePairing;
   constructor(private readonly context: vscode.ExtensionContext) {
+    this.pairing = new BridgePairing(context, this.bridge);
     this.standalone = new StandaloneGuidance(vscode.Uri.joinPath(context.extensionUri, 'dist', 'standalone').fsPath, async url => {
       if (process.platform !== 'win32') throw new Error('Standalone window launching is currently supported on Windows only.');
       const candidates = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter((item): item is string => !!item)
@@ -236,21 +237,8 @@ export class DevForgeHost implements vscode.Disposable {
     } } };
   }
 
-  /** Pair a local relay once; each bridge start publishes its encrypted address. */
-  private async pairBridge(): Promise<{ file: string; key: string }> {
-    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
-    if (!this.pairing) this.pairing = (async () => {
-      let key = await this.context.secrets.get('devforge.localPairingKey');
-      if (!key || !/^[0-9a-f]{64}$/.test(key)) { key = randomBytes(32).toString('hex'); await this.context.secrets.store('devforge.localPairingKey', key); }
-      return { file: vscode.Uri.joinPath(this.context.globalStorageUri, 'bridge-v1.json').fsPath, key };
-    })();
-    try { return await this.pairing; } catch (error) { this.pairing = undefined; throw error; }
-  }
-
   async pairedRelayConfig(): Promise<{ command: string; args: string[]; env: Record<string, string> }> {
-    const pairing = await this.pairBridge();
-    await this.startPairedBridge();
-    return { command: process.execPath, args: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'stdio-proxy.cjs').fsPath], env: { ELECTRON_RUN_AS_NODE: '1', DEVFORGE_DISCOVERY_FILE: pairing.file, DEVFORGE_PAIRING_KEY: pairing.key } };
+    return this.pairing.relayConfig();
   }
 
   async pairedCodexConfig(): Promise<string> {
@@ -259,9 +247,7 @@ export class DevForgeHost implements vscode.Disposable {
   }
 
   async startPairedBridge(): Promise<void> {
-    const pairing = await this.pairBridge();
-    await this.bridge.start();
-    await discovery.publish(pairing.file, pairing.key, this.bridge.config);
+    await this.pairing.start();
   }
 
   /** A Codex config.toml snippet. The caller must treat it as a secret. */

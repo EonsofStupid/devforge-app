@@ -17,6 +17,7 @@ token or workspace trust is not a scoped grant.
 | Follow along | Guide Find and Replace with terms and steps | Open the editor's native search after user choice | Standalone Windows browser-app guide uses the VS Code adapter; it does not replace text |
 | Review a document | Bring an existing plan or ADR forward for reading, section navigation, editing and save/cancel | Resolve a workspace file, check its state, save through the editor | `ui_review_workspace_document` reviews one existing workspace file |
 | Decide on a proposal | Present a proposed rule or memory, its scope and exact proposed text; allow edit, approve or reject | Return the approved text to the caller; an eventual destination adapter must independently enforce its write | `ui_review_instruction` supports text-only approval; it does not create a file, update an external memory, or grant future access |
+| Review a proposed plan | Present supplied Markdown with an outline, editing and a decision | Return the decision and changed text to the caller | `ui_review_plan` supports one workspace-scoped proposal; it does not save a file or authorize execution |
 | Review a sequence | Navigate multiple files or questions, with per-item decisions and an optional clearly labeled group decision | Revalidate and apply each approved operation, reporting partial failures | Proposed; no multi-file approval flow |
 | Authorize an action | Explain the requested IDE action and grant scope; allow once, scoped session, or deny where supported | Enforce the resulting grant at the operation boundary | Proposed UI and end-to-end enforcement; a capability advertisement or model suggestion is not authorization |
 | Verify and explain | Report what actually ran, what was saved, and what the user can do next | Query the real host; return bounded state and evidence | Compact statuses exist for selected operations; full verification and all host events remain incomplete |
@@ -93,6 +94,31 @@ component should not depend on a particular model provider. A host may render
 the same experience differently only when it reports the actual surface and
 capability. Avoid duplicate language servers, unneeded IDE forks and empty
 future-adapter scaffolds.
+
+### Current VS Code bridge ownership
+
+The VS Code adapter is currently one flat source directory. These files have
+distinct responsibilities; create subdirectories when moving them solves an
+actual ownership or reuse problem rather than creating empty future folders.
+
+| File | Responsibility |
+| --- | --- |
+| `apps/vscode-extension/src/extension.ts` | VS Code activation, commands, workspace decisions and host integration |
+| `apps/vscode-extension/src/mcp-bridge.ts` | MCP tool registration and authenticated local HTTP boundary |
+| `apps/vscode-extension/src/bridge-pairing.ts` | VS Code secret storage, paired relay configuration and publication lifecycle |
+| `apps/vscode-extension/src/bridge-discovery.cjs` | Versioned encrypted endpoint announcement shared by host and relay |
+| `apps/vscode-extension/src/stdio-proxy.cjs` | Local stdio-to-HTTP transport; no IDE operations or permission decisions |
+| `apps/vscode-extension/src/standalone.ts` | Local separate-window transport and review/guidance lifecycle |
+| `apps/standalone-ui/document-view.js` | Presentation and user choices for a single review |
+| `tests/vscode-stdio.test.ts` | Real MCP relay and restart behavior, including malformed discovery |
+| `tests/vscode/suite.cjs` | Packaged extension behavior inside a VS Code extension host |
+
+Use **bridge** for the local MCP boundary, **pairing** for the local key and
+connection configuration, **discovery** for the endpoint announcement, and
+**relay** for stdio-to-HTTP forwarding. A relay is not an IDE adapter or a
+permission grant. The assistant-side installable plugin and cross-client session
+identity do not yet exist. Do not promise a generic host-independent fabric until
+the same contracts have been implemented and tested across hosts.
 
 ## Evidence and shareable demonstrations
 

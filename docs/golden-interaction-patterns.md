@@ -6,9 +6,10 @@ host already supports every behavior. The AI requests an intent through a
 bounded interface; the IDE adapter owns presentation, permissions and the
 native operation. A visible request is never evidence that an edit occurred.
 
-The existing VS Code extension renders in an editor webview. Its modal dialogs
-are foregrounded **inside that webview**, not over the entire VS Code workbench.
-Theia has a separate native adapter. Test compatibility separately for each host.
+The VS Code extension has an editor webview and, on supported Windows hosts, a
+separate browser-app window for guidance and reviews. The separate window is not
+an always-on-top workbench overlay. Theia has a separate native adapter. Test
+compatibility separately for each host.
 
 ## Shared rules
 
@@ -120,6 +121,11 @@ Markdown heading navigation, editing, save, cancellation, workspace checks,
 and best-effort version/content checks. The precheck is not an atomic lock
 against an external writer. A pending MCP request waits for the local decision
 or timeout.
+
+For a plan that has not been saved as a file, `ui_review_plan` presents the
+supplied Markdown in the separate window. Approval returns the decision and
+changed text when applicable; it does not create a file or authorize execution.
+It is invoked explicitly by the client, not automatically inferred from chat.
 
 ## 6. Review several files or questions: deliberate progression
 

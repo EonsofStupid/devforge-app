@@ -1,5 +1,26 @@
 # Upstream audit — 2026-12-03
 
+## Bridge and plugin recheck — 2026-12-04
+
+- [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins)
+  documents separate plugin manifests and MCP server configuration, including
+  local marketplaces. DevForge's VSIX is not itself an assistant-side plugin;
+  that package and an actual desktop installation test remain outstanding.
+- [OpenAI desktop-only plugin submission](https://developers.openai.com/plugins/deploy/desktop-only)
+  documents stdio servers and an approved-partner requirement for public local
+  MCP submissions. A local development test is not a public listing.
+- [VS Code SecretStorage](https://code.visualstudio.com/api/references/vscode-api#SecretStorage)
+  supplies the host API used for the local pairing key. The copied client config
+  also contains that key and must be treated as a secret. Secret storage alone
+  does not establish per-client grants or workspace isolation.
+- [MCP security guidance](https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices)
+  discusses local server, proxy and session risks. The current paired relay is
+  a single-publisher development mechanism; client identity, revocation,
+  multi-window isolation and replay resistance remain open engineering work.
+- [Claude Desktop local MCP servers](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
+  documents local extension packaging; this does not demonstrate that DevForge
+  has been installed or exercised in Claude Desktop.
+
 Inspected current official documentation, GitHub source and installed npm package
 declarations. Claims below distinguish observed APIs from runtime verification.
 Dependency versions are pinned by the root package-lock.json. No reference
