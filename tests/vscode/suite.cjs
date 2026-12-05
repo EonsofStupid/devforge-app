@@ -48,6 +48,18 @@ exports.run = async function run() {
   const search = await api.searchInWorkspace('Saved via DevForge', 'Updated');
   assert.equal(search.status, 'shown', 'Opens the native workspace search UI without applying changes');
   await api.bridge.start();
+  const firstPair = await api.pairedRelayConfig();
+  const firstBridgeToken = api.bridge.config.headers.Authorization;
+  const firstAnnouncement = await fs.readFile(firstPair.env.DEVFORGE_DISCOVERY_FILE, 'utf8');
+  assert.ok(!firstAnnouncement.includes(firstBridgeToken), 'Announcement does not expose the live bearer token');
+  api.bridge.dispose();
+  await api.startPairedBridge();
+  const secondPair = await api.pairedRelayConfig();
+  const pairedCodex = await api.pairedCodexConfig();
+  assert.ok(pairedCodex.includes('[mcp_servers.devforge]') && pairedCodex.includes('DEVFORGE_DISCOVERY_FILE') && pairedCodex.includes('DEVFORGE_PAIRING_KEY'));
+  assert.equal(firstPair.env.DEVFORGE_PAIRING_KEY, secondPair.env.DEVFORGE_PAIRING_KEY, 'Pairing survives a bridge restart');
+  assert.notEqual(api.bridge.config.headers.Authorization, firstBridgeToken, 'Bridge token rotates on restart');
+  assert.notEqual(await fs.readFile(firstPair.env.DEVFORGE_DISCOVERY_FILE, 'utf8'), firstAnnouncement);
   const config = api.bridge.config;
   const claudeConfig = await api.claudeDesktopConfig();
   assert.equal(claudeConfig.mcpServers.devforge.command, process.execPath);

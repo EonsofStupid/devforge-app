@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { getInteraction, interactionIds, type InteractionId } from '../../../packages/interaction/catalog.js';
 import { McpBridge } from './mcp-bridge.js';
 import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
+import discovery from './bridge-discovery.cjs';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
@@ -25,6 +26,7 @@ export class DevForgeHost implements vscode.Disposable {
   private ready = false;
   private pendingLearning?: InteractionId;
   private pendingGuides: { query: string; replacement?: string }[] = [];
+  private pairing?: Promise<{ file: string; key: string }>;
   constructor(private readonly context: vscode.ExtensionContext) {
     this.standalone = new StandaloneGuidance(vscode.Uri.joinPath(context.extensionUri, 'dist', 'standalone').fsPath, async url => {
       if (process.platform !== 'win32') throw new Error('Standalone window launching is currently supported on Windows only.');
@@ -225,7 +227,7 @@ export class DevForgeHost implements vscode.Disposable {
   /** Claude Desktop's local stdio server configuration; includes a secret. */
   async claudeDesktopConfig(): Promise<object> {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
-    await this.bridge.start();
+    await this.startPairedBridge();
     const config = this.bridge.config;
     return { mcpServers: { devforge: {
       command: process.execPath,
@@ -234,10 +236,38 @@ export class DevForgeHost implements vscode.Disposable {
     } } };
   }
 
+  /** Pair a local relay once; each bridge start publishes its encrypted address. */
+  private async pairBridge(): Promise<{ file: string; key: string }> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
+    if (!this.pairing) this.pairing = (async () => {
+      let key = await this.context.secrets.get('devforge.localPairingKey');
+      if (!key || !/^[0-9a-f]{64}$/.test(key)) { key = randomBytes(32).toString('hex'); await this.context.secrets.store('devforge.localPairingKey', key); }
+      return { file: vscode.Uri.joinPath(this.context.globalStorageUri, 'bridge-v1.json').fsPath, key };
+    })();
+    try { return await this.pairing; } catch (error) { this.pairing = undefined; throw error; }
+  }
+
+  async pairedRelayConfig(): Promise<{ command: string; args: string[]; env: Record<string, string> }> {
+    const pairing = await this.pairBridge();
+    await this.startPairedBridge();
+    return { command: process.execPath, args: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'stdio-proxy.cjs').fsPath], env: { ELECTRON_RUN_AS_NODE: '1', DEVFORGE_DISCOVERY_FILE: pairing.file, DEVFORGE_PAIRING_KEY: pairing.key } };
+  }
+
+  async pairedCodexConfig(): Promise<string> {
+    const relay = await this.pairedRelayConfig();
+    return `[mcp_servers.devforge]\ncommand = ${JSON.stringify(relay.command)}\nargs = [${relay.args.map(value => JSON.stringify(value)).join(', ')}]\nenv = { ELECTRON_RUN_AS_NODE = "1", DEVFORGE_DISCOVERY_FILE = ${JSON.stringify(relay.env.DEVFORGE_DISCOVERY_FILE)}, DEVFORGE_PAIRING_KEY = ${JSON.stringify(relay.env.DEVFORGE_PAIRING_KEY)} }\ntool_timeout_sec = 600\n`;
+  }
+
+  async startPairedBridge(): Promise<void> {
+    const pairing = await this.pairBridge();
+    await this.bridge.start();
+    await discovery.publish(pairing.file, pairing.key, this.bridge.config);
+  }
+
   /** A Codex config.toml snippet. The caller must treat it as a secret. */
   async codexConfig(): Promise<string> {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before starting the DevForge bridge.');
-    await this.bridge.start();
+    await this.startPairedBridge();
     const config = this.bridge.config;
     return `[mcp_servers.devforge]\nurl = ${JSON.stringify(config.url)}\nhttp_headers = { Authorization = ${JSON.stringify(config.headers.Authorization)} }\ntool_timeout_sec = 600\n`;
   }
@@ -344,9 +374,17 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
     }),
     vscode.commands.registerCommand('devforge.startBridge', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before starting the DevForge bridge.'); return; }
-      await bridge.start();
+      await host.startPairedBridge();
       await vscode.env.clipboard.writeText(JSON.stringify({ mcpServers: { devforge: { type: 'http', ...bridge.config } } }, null, 2));
       void vscode.window.showInformationMessage('DevForge MCP bridge is running. Connection configuration copied to the clipboard.');
+    }),
+    vscode.commands.registerCommand('devforge.copyPairedRelay', async () => {
+      try { const config = await host.pairedRelayConfig(); await vscode.env.clipboard.writeText(JSON.stringify({ mcpServers: { devforge: config } }, null, 2)); void vscode.window.showInformationMessage('Paired relay configuration copied. Treat it as a secret.'); }
+      catch (error) { void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not pair the DevForge bridge.'); }
+    }),
+    vscode.commands.registerCommand('devforge.copyPairedCodex', async () => {
+      try { await vscode.env.clipboard.writeText(await host.pairedCodexConfig()); void vscode.window.showInformationMessage('Paired Codex configuration copied. Treat it as a secret.'); }
+      catch (error) { void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not pair the DevForge bridge.'); }
     }),
     vscode.commands.registerCommand('devforge.copyClaudeConfig', async () => {
       try {

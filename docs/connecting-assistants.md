@@ -7,11 +7,17 @@ assistant may use the tools when prompted; automatic tool selection depends on
 the client and its instructions and is not guaranteed by the extension.
 
 Install the VSIX, open a trusted local workspace in VS Code and keep VS Code
-open. The connection's port and secret change when the bridge restarts; copy a
-fresh configuration for each client when that happens. The copied configuration
+open. The connection's port and bearer secret change when the bridge restarts.
+The original connection configurations require a fresh copy; the experimental
+paired relay can discover a restarted bridge after it is started again. Copied configuration
 contains a secret. Do not post it or commit it to a repository.
 
 ## Codex desktop and CLI
+
+For experimental pairing, run **DevForge: Copy Paired Codex Configuration** and
+add the copied TOML to the user's configuration without removing other entries.
+Restart Codex. Start the bridge again after restarting VS Code. This configuration
+has not yet been tested in the actual Codex desktop client.
 
 In VS Code run **DevForge: Copy Codex MCP Configuration**. Add the copied TOML
 to Codex's user configuration, preserving any existing server entries. Reload
@@ -23,6 +29,10 @@ Reference: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?s
 and [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
 
 ## Claude Desktop
+
+For experimental pairing, run **DevForge: Copy Paired MCP Relay Configuration**
+and merge its `devforge` entry into the existing local Claude Desktop config.
+Start the bridge again after restarting VS Code. Claude Desktop has not been tested.
 
 In VS Code run **DevForge: Copy Claude Desktop MCP Configuration**. Merge the
 copied `devforge` entry into Claude Desktop's local MCP configuration; preserve
@@ -72,8 +82,14 @@ Ask the client to read the file afterward when it needs the revised content.
 The product needs an assistant-side plugin that discovers and authenticates a
 running DevForge host, reconnects safely after restarts, and makes the tools and
 signal guidance discoverable. The existing manually copied configuration and
-relay are a first local bridge, not that finished plugin. Their port and token
-change when the extension bridge restarts. A local plugin package and actual
+relay are a first local bridge, not that finished plugin. The paired relay reads
+an AES-GCM encrypted endpoint announcement. Its pairing key is held by VS Code's
+secret storage and copied into client configuration. Treat that configuration
+as a secret: anyone with it can access this local bridge. This is not per-client
+authorization. The announcement represents the most recent publisher; concurrent
+VS Code windows and workspace selection are not supported safely. The bridge is
+opt-in and must be started again after VS Code restarts. Extension updates can
+change the relay path and require copying configuration again. A local plugin package and actual
 desktop client integrations still need implementation and end-to-end validation.
 
 OpenAI documents both [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)

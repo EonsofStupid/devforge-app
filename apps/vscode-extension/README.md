@@ -14,6 +14,13 @@ starting point, not a claim that every client accepts that exact format. The
 token is regenerated when the bridge stops and starts; copy the new config.
 Use **DevForge: Stop MCP Bridge** to stop it. Treat the copied token as a secret.
 
+Experimental paired stdio configurations are available through **DevForge: Copy
+Paired Codex Configuration** and **DevForge: Copy Paired MCP Relay
+Configuration**. They can follow a restarted bridge after it is started again.
+The pairing key in the copied configuration is a secret. This is single-publisher
+local development, not per-client permissions or verified multi-window support.
+Extension updates may change the relay path and require recopying configuration.
+
 For Codex, run **DevForge: Copy Codex MCP Configuration** and add the copied
 TOML entry to its configuration. For Claude Desktop, run **DevForge: Copy Claude
 Desktop MCP Configuration** and merge the copied JSON entry into Claude's local
