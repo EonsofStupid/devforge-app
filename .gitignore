@@ -13,5 +13,7 @@ work/
 *.log
 .playwright-cli/
 output/
+/.ai/sessions/
+/.ai/experiments/
 .env*
 !*.example
