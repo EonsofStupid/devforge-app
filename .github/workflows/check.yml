@@ -18,6 +18,7 @@ jobs:
       - run: npm run vscode:build
       - run: npm run vscode:package
       - run: node --test apps/standalone-ui/test.mjs
+      - run: node --test benchmarks/report.test.mjs
       - run: npm ci --prefix apps/chatgpt-app
       - run: npm run build --prefix apps/chatgpt-app
       - run: npm test --prefix apps/chatgpt-app

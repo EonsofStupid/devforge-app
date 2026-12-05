@@ -164,6 +164,27 @@ exports.run = async function run() {
   const cancel = await fetch(`${standalone.origin}/document/cancel`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: staleDocument.requestId }) });
   assert.equal(cancel.status, 200);
   assert.equal((await (await staleReview).json()).result.structuredContent.status, 'cancelled');
+  const fileBeforeProposal = await fs.readFile(document.uri.fsPath, 'utf8');
+  const submitProposal = (id, kind) => fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'ui_review_instruction', arguments: { kind, title: 'A proposed instruction', content: 'Original proposal' } } }) });
+  const nextProposal = async () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await (await fetch(`${standalone.origin}/document`, { headers: localHeaders })).json();
+      if (state.active?.kind === 'instruction.proposal') return state.active;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('Instruction proposal was not presented');
+  };
+  const proposalCall = submitProposal(12, 'rule');
+  const proposal = await nextProposal();
+  assert.equal(proposal.scope.kind, 'workspace');
+  const approvedResponse = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: proposal.requestId, content: 'Edited proposal', version: proposal.version }) });
+  assert.equal(approvedResponse.status, 200);
+  assert.deepEqual((await (await proposalCall).json()).result.structuredContent, { status: 'approved', changed: true, content: 'Edited proposal' });
+  assert.equal(await fs.readFile(document.uri.fsPath, 'utf8'), fileBeforeProposal, 'Approving text does not write files');
+  const rejectedCall = submitProposal(13, 'memory');
+  const rejected = await nextProposal();
+  await fetch(`${standalone.origin}/document/cancel`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: rejected.requestId }) });
+  assert.equal((await (await rejectedCall).json()).result.structuredContent.status, 'rejected');
   api.bridge.dispose();
   console.log('PASS: VS Code activation, native reference provider, review/save and authenticated extension-host MCP');
 };

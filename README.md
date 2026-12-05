@@ -127,6 +127,7 @@ No empty future adapter packages or proprietary service stubs are included.
 
 See [plugin and runtime direction](docs/plugin-runtime-direction.md),
 [product intent and routing](docs/product-intent.md),
+[golden pattern taxonomy](docs/pattern-taxonomy.md),
 [routing examples](docs/routing.md),
 [assistant connection instructions](docs/connecting-assistants.md),
 [experimental in-chat MCP App](docs/chatgpt-app.md),

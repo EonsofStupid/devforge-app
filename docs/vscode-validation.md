@@ -1,8 +1,9 @@
 # VS Code extension validation
 
 The VSIX is a first working slice of DevForge, not the complete product. Its
-Svelte interface is displayed in a VS Code webview editor; the document-review
-dialog is modal within that webview, not an overlay over the entire workbench.
+original Svelte interface is displayed in a VS Code webview editor. On Windows,
+the separate browser-app window also presents document and instruction reviews;
+it is not an always-on-top overlay.
 
 ## Verified locally
 
@@ -42,6 +43,11 @@ dialog is modal within that webview, not an overlay over the entire workbench.
   were verified. Automated host tests separately exercised the MCP request,
   authorization, save, cancel and conflict checks. The complete real-client
   Codex/Claude/ChatGPT-to-UI flow has not yet been validated.
+- Version 0.1.7 tested rule and memory proposals through an MCP test client in
+  an isolated real extension host, with simulated local decisions. Separately,
+  a browser connected to that host displayed a rule proposal, edited it, and
+  returned the changed text after a local approval. This does not write a rule
+  or update a client memory. No external AI client was used in that visual test.
 
 ## Boundaries and next work
 

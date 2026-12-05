@@ -1,5 +1,7 @@
 # Benchmark plan
 
+For reporting recorded runs, see [benchmark reporting](REPORTING.md).
+
 No token-saving percentage is claimed. Compact outputs and a single discoverable
 tool reduce payload surface by design, but actual model tokens and task success
 must be measured. Bytes are not tokens.
@@ -42,3 +44,19 @@ spread. Do not call faster UI navigation a model saving or treat lower token
 usage as an improvement when it reduces understanding or correctness. Obtain
 consent before recording interaction traces; omit source and secrets from shared
 results. These are future measurements, not results already achieved.
+
+## Evidence for social demonstrations
+
+An eventual devtool should export a redacted, versioned evidence bundle alongside
+the visual recording so a demo can be reproduced. Record the baseline and
+DevForge run for the same task, pinned source revision, model, tokenizer and
+host; include the full tool-schema/call overhead and actual provider-reported
+input/output tokens, retries, elapsed time, correctness and failures. Label
+simulated UI or mocked providers and distinguish bytes from tokens. An example
+clip can show the guided UI, the native IDE action and a side-by-side measured
+result, with accessible labels and enough context to avoid implying that an
+unobserved operation occurred. Obtain consent and redact private code, secrets,
+tokens and identifying paths before sharing. No such exporter or measured savings
+is implemented in this repository today.
+
+The [paired-run reporting guide](REPORTING.md) explains how to summarize supplied observations. It does not collect measurements or establish savings on its own.

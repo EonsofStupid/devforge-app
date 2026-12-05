@@ -7,6 +7,7 @@
     const dirty = get('dirty'), outline = get('outline'), empty = get('outline-empty'), preview = get('preview');
     const editor = get('editor'), status = get('status'), warning = get('warning'), close = get('close');
     const read = get('read'), edit = get('edit'), saveButton = get('save'), cancelButton = get('cancel');
+    const proposalNotice = get('proposal-notice'), help = get('help'), footerHelp = get('footer-help');
     let active, original = '', mode = 'read', busy = false, confirming = false, timer;
 
     function setMode(next) {
@@ -15,7 +16,8 @@
       if (mode === 'read') renderDocument(); else editor.focus();
     }
     function isDirty() { return editor.value !== original; }
-    function setDirty() { dirty.textContent = isDirty() ? 'Unsaved edits' : 'In sync with the editor'; dirty.classList.toggle('unsaved', isDirty()); }
+    function isProposal() { return active?.kind === 'instruction.proposal'; }
+    function setDirty() { dirty.textContent = isProposal() ? (isDirty() ? 'Edited proposal' : 'Original proposal') : (isDirty() ? 'Unsaved edits' : 'In sync with the editor'); dirty.classList.toggle('unsaved', isDirty()); }
     function renderDocument() {
       const blocks = globalThis.DevForgeDocumentModel.parse(editor.value);
       preview.replaceChildren(); outline.replaceChildren(); let headings = 0;
@@ -41,7 +43,7 @@
       if (!blocks.length) { const p = document.createElement('p'); p.textContent = 'This document is empty. Choose Edit to start writing.'; preview.append(p); }
       setDirty();
     }
-    function setBusy(value) { busy = value; saveButton.disabled = value; cancelButton.disabled = value; close.disabled = value; editor.disabled = value; saveButton.textContent = value ? 'Saving…' : 'Save changes ↗'; }
+    function setBusy(value) { busy = value; saveButton.disabled = value; cancelButton.disabled = value; close.disabled = value; editor.disabled = value; saveButton.textContent = isProposal() ? (value ? 'Submitting…' : 'Approve text') : (value ? 'Saving…' : 'Save changes ↗'); }
     async function saveDocument() {
       if (!active || busy) return;
       setBusy(true); status.textContent = '';
@@ -51,28 +53,33 @@
     }
     async function cancelDocument() {
       if (!active || busy) return;
-      if (isDirty() && !confirming) { confirming = true; warning.hidden = false; cancelButton.textContent = 'Discard edits'; status.textContent = ''; return; }
+      if (isDirty() && !confirming) { confirming = true; warning.hidden = false; warning.textContent = isProposal() ? 'You edited this proposal. Choose Reject and discard edits to reject it, or keep editing.' : 'You have unsaved edits. Choose Discard edits to close, or keep editing.'; cancelButton.textContent = isProposal() ? 'Reject and discard edits' : 'Discard edits'; status.textContent = ''; return; }
       setBusy(true); status.textContent = '';
       try { await cancel({ requestId: active.requestId }); active = undefined; dialog.close(); }
       catch (error) { status.textContent = error instanceof Error ? error.message : 'Could not close review. Your edits are still here.'; }
       finally { setBusy(false); }
     }
     read.addEventListener('click', () => setMode('read')); edit.addEventListener('click', () => setMode('edit'));
-    editor.addEventListener('input', () => { setDirty(); confirming = false; warning.hidden = true; cancelButton.textContent = 'Close'; clearTimeout(timer); timer = setTimeout(renderDocument, 150); });
+    editor.addEventListener('input', () => { setDirty(); confirming = false; warning.hidden = true; cancelButton.textContent = isProposal() ? 'Reject' : 'Close'; clearTimeout(timer); timer = setTimeout(renderDocument, 150); });
     saveButton.addEventListener('click', () => void saveDocument());
     cancelButton.addEventListener('click', () => void cancelDocument()); close.addEventListener('click', () => void cancelDocument());
     dialog.addEventListener('cancel', event => { event.preventDefault(); void cancelDocument(); });
-    dialog.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void saveDocument(); } });
+    dialog.addEventListener('keydown', event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!isProposal()) void saveDocument(); } });
     return {
       present(value) {
         if (!value || typeof value.requestId !== 'string' || typeof value.content !== 'string' || !Number.isInteger(value.version)) return;
+        if (value.kind === 'instruction.proposal' && (value.schemaVersion !== 1 || !['rule', 'memory'].includes(value.proposalType) || value.scope?.kind !== 'workspace' || typeof value.scope.name !== 'string' || !value.scope.name.trim())) return;
         if (active && active.requestId === value.requestId) return;
         if (active && isDirty()) { status.textContent = 'Finish this review before opening another document.'; return; }
         active = value; original = value.content; editor.value = value.content;
         title.textContent = typeof value.title === 'string' && value.title ? value.title : 'Review document';
         purpose.textContent = typeof value.purpose === 'string' && value.purpose ? value.purpose : 'Read, edit, and save when you are ready.';
-        filePath.textContent = typeof value.uri === 'string' ? value.uri : '';
-        confirming = false; warning.hidden = true; cancelButton.textContent = 'Close'; status.textContent = '';
+        filePath.textContent = isProposal() ? `${value.proposalType === 'rule' ? 'Rule' : 'Memory'} · Workspace: ${value.scope.name}` : (typeof value.uri === 'string' ? value.uri : '');
+        proposalNotice.hidden = !isProposal();
+        footerHelp.textContent = isProposal() ? 'Review the text before deciding.' : 'Changes are checked before saving.';
+        help.textContent = isProposal() ? 'Take your time. Edit the text before you approve or reject it.' : 'Take your time. Your edits stay here until you save.';
+        close.setAttribute('aria-label', isProposal() ? 'Reject proposed instruction' : 'Close document review');
+        confirming = false; warning.hidden = true; cancelButton.textContent = isProposal() ? 'Reject' : 'Close'; status.textContent = ''; setBusy(false);
         setMode('read'); if (!dialog.open) dialog.showModal();
       },
       isOpen() { return !!active; },

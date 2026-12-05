@@ -9,3 +9,6 @@
 .document-dialog .document-layout{flex:1;min-height:0;height:auto}
 .document-dialog .document-work{min-height:0}
 @media(max-width:700px){.document-dialog .document-outline{max-height:100px}.document-dialog .document-work{height:auto;min-height:0}}
+
+.document-proposal-notice{flex-shrink:0;margin:10px 28px 0;padding:10px 13px;border:1px solid #aa98ed55;border-radius:7px;background:#62528530;color:#e1dbf8;font-size:12px;line-height:1.45}
+@media(max-width:720px){.document-proposal-notice{margin-left:16px;margin-right:16px}}

@@ -49,7 +49,7 @@ test('document structure parser preserves safe text and real heading offsets', a
 });
 
 test('document view preserves edits, requires discard confirmation and reports save failures', async () => {
-  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel'];
+  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help'];
   function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, focus() {}, setSelectionRange() {}, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; } }; }
   const elements = Object.fromEntries(ids.map(id => [`document-${id}`, element()]));
   const doc = { getElementById: id => elements[id], createElement: () => element() };
@@ -71,4 +71,40 @@ test('document view preserves edits, requires discard confirmation and reports s
   assert.equal(cancels, 0); assert.equal(elements['document-warning'].hidden, false);
   elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(cancels, 1); assert.equal(elements['document-dialog'].open, false);
+});
+
+
+test('proposal review shows scope and returns edited text only on approval', async () => {
+  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help'];
+  function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, focus() {}, showModal() { this.open = true; }, close() { this.open = false; } }; }
+  const elements = Object.fromEntries(ids.map(id => [`document-${id}`, element()]));
+  const context = vm.createContext({ document: { getElementById: id => elements[id], createElement: () => element() }, setTimeout, clearTimeout, Error });
+  vm.runInContext(await readFile(new URL('./document-model.js', import.meta.url), 'utf8'), context);
+  vm.runInContext(await readFile(new URL('./document-view.js', import.meta.url), 'utf8'), context);
+  let approved, rejected;
+  const view = context.DevForgeDocumentView.create({ async save(value) { approved = value; }, async cancel(value) { rejected = value; } });
+  const proposal = { kind: 'instruction.proposal', schemaVersion: 1, requestId: 'p1', proposalType: 'rule', scope: { kind: 'workspace', name: 'Demo workspace' }, title: 'Proposed rule', purpose: 'Review this rule', content: '# Rule\nInitial text', version: 0 };
+  view.present({ ...proposal, scope: undefined });
+  assert.equal(view.isOpen(), false, 'A proposal without a clear scope cannot be reviewed');
+  view.present(proposal);
+  assert.equal(elements['document-dialog'].open, true);
+  assert.equal(elements['document-path'].textContent, 'Rule · Workspace: Demo workspace');
+  assert.equal(elements['document-proposal-notice'].hidden, false);
+  assert.equal(elements['document-save'].textContent, 'Approve text');
+  assert.equal(elements['document-cancel'].textContent, 'Reject');
+  elements['document-edit'].click();
+  elements['document-editor'].value = '# Rule\nEdited text'; elements['document-editor'].input();
+  elements['document-save'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(approved.requestId, 'p1'); assert.equal(approved.content, '# Rule\nEdited text'); assert.equal(approved.version, 0);
+  assert.equal(rejected, undefined); assert.equal(view.isOpen(), false);
+  view.present({ ...proposal, requestId: 'p2', proposalType: 'memory' });
+  elements['document-editor'].value = 'Changed'; elements['document-editor'].input();
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejected, undefined); assert.equal(elements['document-cancel'].textContent, 'Reject and discard edits');
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejected.requestId, 'p2'); assert.equal(view.isOpen(), false);
+  view.present({ requestId: 'doc', title: 'Plan', uri: 'file:///plan.md', content: '# Plan', version: 2 });
+  assert.equal(elements['document-proposal-notice'].hidden, true);
+  assert.equal(elements['document-save'].textContent, 'Save changes ↗');
+  assert.equal(elements['document-cancel'].textContent, 'Close');
 });

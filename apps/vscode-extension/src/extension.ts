@@ -9,7 +9,7 @@ import { McpBridge } from './mcp-bridge.js';
 import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
-type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string };
+type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
 type Pending = { id: string; uri: string; resolve: (outcome: ReviewResult) => void; timeout: ReturnType<typeof setTimeout> };
 const MAX_TEXT = 1_000_000;
 
@@ -76,6 +76,21 @@ export class DevForgeHost implements vscode.Disposable {
     this.openingReview = true;
     try { return await this.presentStandaloneDocument(await this.workspaceUri(filePath, workspace), purpose); }
     finally { this.openingReview = false; }
+  }
+
+  /** An explicit review of proposed instruction text; it never writes a file. */
+  async reviewInstruction(kind: 'rule' | 'memory', title: string, content: string, workspace?: string): Promise<ReviewResult> {
+    if (this.current || this.pending || this.openingReview) return { status: 'busy', message: 'Another document review is open.' };
+    const folder = this.workspaceFolder(workspace);
+    this.openingReview = true;
+    try {
+      const proposal: StandaloneDocument = { kind: 'instruction.proposal', schemaVersion: 1, requestId: randomUUID(), uri: folder.uri.toString(), title, purpose: `Review this proposed workspace ${kind}.`, content, version: 0, proposalType: kind, scope: { kind: 'workspace', name: folder.name } };
+      return await this.standalone.reviewDocument(proposal, async (edited, version) => {
+        if (!vscode.workspace.isTrusted || version !== 0 || edited.length > 20000) throw new Error('This proposal is no longer available or is too large.');
+        const changed = edited !== content;
+        return changed ? { status: 'approved', changed, content: edited } : { status: 'approved', changed };
+      });
+    } finally { this.openingReview = false; }
   }
 
   private async presentStandaloneDocument(uri: vscode.Uri, purpose: string): Promise<ReviewResult> {

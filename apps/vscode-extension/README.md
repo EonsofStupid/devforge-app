@@ -45,6 +45,11 @@ state and eventual outcome. The standalone window is a first portable surface,
 served by the running VS Code extension, and is not always-on-top. Its native
 search button opens VS Code search; it does not apply a replacement.
 
+`ui_review_instruction` asks the developer to review a proposed workspace rule
+or memory. The separate window shows its scope and text, allows editing, and
+returns the explicit approval or rejection; changed text is returned on approval.
+It does not write a file, change a client memory, or grant access to later actions.
+
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
 against simultaneous external changes. The VSIX contains its Svelte UI and
