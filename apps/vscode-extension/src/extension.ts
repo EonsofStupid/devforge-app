@@ -50,7 +50,7 @@ export class DevForgeHost implements vscode.Disposable {
       file: (id, index) => this.standaloneWorkspaceReplace.file(id, index),
       apply: id => this.standaloneWorkspaceReplace.apply(id),
       cancel: id => this.standaloneWorkspaceReplace.cancel(id)
-    });
+    }, () => context.extensionMode !== vscode.ExtensionMode.Production || vscode.workspace.getConfiguration('devforge').get<boolean>('internalDiagnostics', false));
   }
 
   async startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>> {
@@ -269,12 +269,14 @@ export class DevForgeHost implements vscode.Disposable {
 
   async pairedCodexConfig(): Promise<string> {
     const relay = await this.pairedRelayConfig();
-    return `[mcp_servers.devforge]\ncommand = ${JSON.stringify(relay.command)}\nargs = [${relay.args.map(value => JSON.stringify(value)).join(', ')}]\nenv = { ELECTRON_RUN_AS_NODE = "1", DEVFORGE_DISCOVERY_FILE = ${JSON.stringify(relay.env.DEVFORGE_DISCOVERY_FILE)}, DEVFORGE_PAIRING_KEY = ${JSON.stringify(relay.env.DEVFORGE_PAIRING_KEY)} }\ntool_timeout_sec = 600\n`;
+    return `[mcp_servers.devforge]\ncommand = ${JSON.stringify(relay.command)}\nargs = [${relay.args.map(value => JSON.stringify(value)).join(', ')}]\nenv = { ELECTRON_RUN_AS_NODE = "1", DEVFORGE_DISCOVERY_FILE = ${JSON.stringify(relay.env.DEVFORGE_DISCOVERY_FILE)}, DEVFORGE_DISCOVERY_DIR = ${JSON.stringify(relay.env.DEVFORGE_DISCOVERY_DIR)}, DEVFORGE_PAIRING_KEY = ${JSON.stringify(relay.env.DEVFORGE_PAIRING_KEY)} }\ntool_timeout_sec = 600\n`;
   }
 
   async startPairedBridge(): Promise<void> {
     await this.pairing.start();
   }
+  async restorePairedBridge(): Promise<boolean> { return this.pairing.restore(); }
+  async stopPairedBridge(): Promise<void> { await this.pairing.stop(true); }
 
   /** A Codex config.toml snippet. The caller must treat it as a secret. */
   async codexConfig(): Promise<string> {
@@ -377,12 +379,26 @@ export class DevForgeHost implements vscode.Disposable {
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
-  dispose(): void { this.standalone.dispose(); this.bridge.dispose(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+  dispose(): void { this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
 }
 
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
   const host = new DevForgeHost(context);
   const bridge = host.bridge;
+  const indicator = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
+  indicator.command = 'devforge.startBridge';
+  const updateIndicator = () => {
+    const stats = bridge.stats();
+    indicator.text = stats.running ? '$(radio-tower) DevForge MCP' : '$(circle-slash) DevForge MCP';
+    indicator.tooltip = stats.running
+      ? `DevForge MCP: listening in this window\nRequests active: ${stats.activeRequests}\nRequests completed: ${stats.completedRequests}\nAssistant connection, tokens and cost: not measured`
+      : 'DevForge MCP: stopped. Select to start and copy a connection configuration.';
+    indicator.show();
+  };
+  updateIndicator(); const statusTimer = setInterval(updateIndicator, 2000);
+  context.subscriptions.push(indicator, { dispose: () => clearInterval(statusTimer) });
+  const restore = () => { void host.restorePairedBridge().then(updateIndicator).catch(() => { updateIndicator(); void vscode.window.showWarningMessage('DevForge could not restore its MCP connection in this window.'); }); };
+  restore(); context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(restore));
   context.subscriptions.push(host,
     vscode.commands.registerCommand('devforge.open', () => host.openExperience()),
     vscode.commands.registerCommand('devforge.reviewFile', async (uri?: vscode.Uri) => {
@@ -432,7 +448,7 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
         void vscode.window.showWarningMessage(error instanceof Error ? error.message : 'Could not start the DevForge bridge.');
       }
     }),
-    vscode.commands.registerCommand('devforge.stopBridge', () => { bridge.dispose(); void vscode.window.showInformationMessage('DevForge MCP bridge stopped.'); })
+    vscode.commands.registerCommand('devforge.stopBridge', async () => { await host.stopPairedBridge(); updateIndicator(); void vscode.window.showInformationMessage('DevForge MCP bridge stopped.'); })
   );
   return host;
 }

@@ -3,16 +3,16 @@
   'use strict';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const byId = id => document.getElementById(id);
-  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace'].map(id => [id, byId(id)]));
+  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace','replace-dev-toggle','replace-debug','replace-trace'].map(id => [id, byId(id)]));
   const metrics = { started: 0, opened: 0, finished: 0, requestId: undefined, startedAt: 0, openedIds: new Set() };
   let developerEnabled = false;
   function toggleDeveloper() {
     developerEnabled = !developerEnabled;
-    els['dev-panel'].hidden = !developerEnabled; els['document-debug'].hidden = !developerEnabled;
-    els['dev-toggle'].setAttribute('aria-expanded', String(developerEnabled)); els['document-dev-toggle'].setAttribute('aria-expanded', String(developerEnabled));
+    els['dev-panel'].hidden = !developerEnabled; els['document-debug'].hidden = !developerEnabled; els['replace-debug'].hidden = !developerEnabled;
+    els['dev-toggle'].setAttribute('aria-expanded', String(developerEnabled)); els['document-dev-toggle'].setAttribute('aria-expanded', String(developerEnabled)); els['replace-dev-toggle'].setAttribute('aria-expanded', String(developerEnabled));
     if (developerEnabled) void refresh().catch(() => {});
   }
-  els['dev-toggle'].addEventListener('click', toggleDeveloper); els['document-dev-toggle'].addEventListener('click', toggleDeveloper);
+  els['dev-toggle'].addEventListener('click', toggleDeveloper); els['document-dev-toggle'].addEventListener('click', toggleDeveloper); els['replace-dev-toggle'].addEventListener('click', toggleDeveloper);
   let current;
   let sending = false;
   let presentAck;
@@ -89,6 +89,9 @@
   }
   async function refresh() {
     const [snapshot, documentState, replaceState] = await Promise.all([request('/state'), request('/document'), request('/replace')]);
+    const developerAllowed = snapshot.developerAllowed !== false;
+    for (const name of ['dev-toggle', 'document-dev-toggle', 'replace-dev-toggle']) els[name].hidden = !developerAllowed;
+    if (!developerAllowed && developerEnabled) { developerEnabled = false; els['dev-panel'].hidden = true; els['document-debug'].hidden = true; els['replace-debug'].hidden = true; }
     render(snapshot);
     replaceView.present(replaceState.active);
     if (documentState.active) {
@@ -101,7 +104,7 @@
     else if (documentView.isOpen()) documentView.missing();
     if (developerEnabled) {
       const trace = await request('/review-trace');
-      for (const target of [els['dev-trace'], els['document-trace']]) {
+      for (const target of [els['dev-trace'], els['document-trace'], els['replace-trace']]) {
         target.replaceChildren();
         for (const event of (Array.isArray(trace.events) ? trace.events.slice(-20) : [])) {
           const item = document.createElement('li');

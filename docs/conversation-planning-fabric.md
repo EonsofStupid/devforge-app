@@ -68,6 +68,44 @@ each project's own privacy and source-control configuration.
 
 ## Planning passes and linked work
 
+### Clarification and return to the main chat
+
+The intended internal experience detects missing decisions from supported,
+observed inputs and offers concise, context-aware choices and examples. A
+person can edit, skip, dismiss or answer in their own words. A configured
+workflow may suggest focused project sessions when a question needs deeper
+work, but must ask before creating sessions and must use an actual supported
+client adapter. Session creation, access, delivery and return are not assumed.
+
+When a workflow has multiple answers or session results, a versioned reducer
+should produce a small structured handoff: the original question and decision
+IDs, selected answers, supporting artifact references, unresolved conflicts,
+provenance and explicit uncertainty. Preserve the original material; never
+silently discard disagreements or claim that omitted detail is unimportant.
+The user can review the handoff before it is sent to the originating chat.
+Call this a structured reduction; a mathematical catamorphism is only an
+appropriate term if a recursive data structure and its algebra are actually
+defined and tested. This capability is planned, not implemented.
+
+### Internal developer evidence
+
+An internal-only developer surface should correlate interaction IDs, client and
+workspace scope, lifecycle transitions, errors, permissions, previews, apply
+and verification outcomes. Measure operation latency, failure and cancellation
+rates, human review time, changes/rework, and input/output/cached token counts
+and cost only when a provider supplies trustworthy measurements. Record the
+measurement source, units, time window, model and uncertainty; do not estimate
+tokens from characters without clearly labeling the estimate. Compare matched
+tasks and baselines, not selected successes. The production build should expose
+only intended customer-facing settings; enabling development telemetry must
+not silently capture source text, prompts, secrets or cross-project data.
+
+Use the resulting evidence to choose adjustable defaults and nudges, not to
+automatically grant permissions or infer the user's understanding. These internal
+metrics and experiments are proposed. The bridge indicator counts local MCP
+requests; the opt-in internal surface exposes bounded local replacement
+lifecycle timestamps. Neither measures model usage or cost.
+
 Allow an internal development operator to compare one, two and three planning
 passes against the same task. A pass is an explicitly identified review or
 refinement step; do not assume more passes are better. Track the actual prompts,
@@ -83,6 +121,17 @@ plan must be identifiable as a new version. Context supplied to an assistant
 should be purposeful and bounded, with a link to the original record rather
 than silently substituting a summary. When a client cannot provide a durable
 session reference or cannot receive the link, expose that limitation.
+
+For a future implementation-to-merge workflow, model each stage as a visible,
+versioned state with explicit evidence: approved intent, change preview,
+application result, audit of the actual diff, required checks, commit, push,
+merge and confirmation that the target branch contains the intended commit.
+An incomplete, stale or failed stage cannot silently satisfy a dependent stage;
+re-run only the affected stages after a change. The person's selected policy
+governs approvals and permitted destinations. A replacement approval does not
+itself authorize a later push or merge. Expose conflicts, failed checks and
+partial outcomes, preserving existing work. This pipeline is a requirement,
+not an implemented automatic Git workflow.
 
 Gates are explicit, configurable checks over available evidence: examples
 include required acceptance criteria, scope and permissions, relevant tests,

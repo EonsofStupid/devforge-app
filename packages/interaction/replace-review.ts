@@ -7,10 +7,10 @@ export interface ReplaceHost {
   workspaceLabel?(): string;
   preview(terms: ReplaceTerms): Promise<ReplacePreview>;
   file(id: string, index: number): unknown;
-  apply(id: string): Promise<Record<string, unknown>>;
+  apply(id: string): Promise<{ status: string; [key: string]: unknown }>;
   cancel(id: string): boolean;
 }
-type Active = { requestId: string; workspace: string; project: string; terms: ReplaceTerms; termsChanged: boolean; phase: 'requested' | 'scanning' | 'reviewing' | 'applying'; preview?: ReplacePreview };
+type Active = { requestId: string; workspace: string; project: string; terms: ReplaceTerms; termsChanged: boolean; phase: 'requested' | 'scanning' | 'reviewing' | 'applying' | 'conflict'; preview?: ReplacePreview };
 
 /** Host-neutral review state. Only a trusted local surface calls the decision methods. */
 export class ReplaceReview {
@@ -68,8 +68,12 @@ export class ReplaceReview {
     const active = this.current(id);
     if (active.phase !== 'reviewing' || !active.preview || active.preview.incomplete || active.preview.skipped || !active.preview.files.length) throw new Error('A complete preview is required.');
     active.phase = 'applying';
-    try { const result = await this.host.apply(active.preview.id); this.finish(result); return result; }
-    catch (error) { this.finish({ status: 'conflict' }); throw error; }
+    try {
+      const result = await this.host.apply(active.preview.id);
+      const outcome = { ...result, affected: active.preview.files.slice(0, 100), truncated: active.preview.files.length > 100 };
+      this.finish(outcome); return outcome;
+    }
+    catch (error) { if (this.active === active) { active.preview = undefined; active.phase = 'conflict'; } throw error; }
   }
   cancel(id: string) {
     const active = this.current(id);

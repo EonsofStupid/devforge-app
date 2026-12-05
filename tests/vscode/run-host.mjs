@@ -19,10 +19,17 @@ const args = [workspace, '--new-window', '--skip-welcome', '--skip-release-notes
   `--extensionDevelopmentPath=${extension}`,
   `--extensionTestsPath=${join(root, 'tests', 'vscode', 'suite.cjs')}`];
 console.log(`Running installed VS Code with isolated profile ${testRoot}`);
-const proc = spawn(executable, args, { env: { ...process.env, DEVFORGE_TEST_WORKSPACE: workspace }, stdio: 'inherit', windowsHide: true });
-let timedOut = false;
-const timer = setTimeout(() => { timedOut = true; proc.kill(); }, 120000);
-const exit = await new Promise((resolveExit, reject) => { proc.once('error', reject); proc.once('exit', resolveExit); });
-clearTimeout(timer);
-if (timedOut) throw new Error('VS Code integration test timed out');
-if (exit !== 0) throw new Error(`VS Code integration tests exited with ${exit}`);
+async function run(testArgs) {
+  const proc = spawn(executable, testArgs, { env: { ...process.env, DEVFORGE_TEST_WORKSPACE: workspace }, stdio: 'inherit', windowsHide: true });
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; proc.kill(); }, 120000);
+  const exit = await new Promise((resolveExit, reject) => { proc.once('error', reject); proc.once('exit', resolveExit); });
+  clearTimeout(timer);
+  if (timedOut) throw new Error('VS Code integration test timed out');
+  if (exit !== 0) throw new Error(`VS Code integration tests exited with ${exit}`);
+}
+await run(args);
+if (process.env.DEVFORGE_TEST_PROCESS_RESTART === '1') {
+  const restoreArgs = args.map(arg => arg.startsWith('--extensionTestsPath=') ? `--extensionTestsPath=${join(root, 'tests', 'vscode', 'restore.cjs')}` : arg);
+  await run(restoreArgs);
+}

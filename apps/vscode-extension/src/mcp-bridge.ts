@@ -109,6 +109,7 @@ export class McpBridge {
   private server?: http.Server;
   private port?: number;
   private active = 0;
+  private completed = 0;
   private starting?: Promise<void>;
   constructor(private readonly host: BridgeHost) {}
   async start(): Promise<void> {
@@ -126,6 +127,7 @@ export class McpBridge {
     if (!this.port) throw new Error('Bridge not started');
     return { url: `http://127.0.0.1:${this.port}/mcp`, headers: { Authorization: `Bearer ${this.token}` } };
   }
+  stats(): { running: boolean; activeRequests: number; completedRequests: number } { return { running: !!this.server, activeRequests: this.active, completedRequests: this.completed }; }
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const auth = Buffer.from(req.headers.authorization ?? ''), expected = Buffer.from(`Bearer ${this.token}`);
     if (req.url !== '/mcp' || req.headers.origin !== undefined || !/^127\.0\.0\.1:\d+$/.test(req.headers.host ?? '') || auth.length !== expected.length || !timingSafeEqual(auth, expected)) { res.writeHead(403).end(); return; }
@@ -142,7 +144,7 @@ export class McpBridge {
       await transport.handleRequest(req, res, body);
     } catch {
       if (!res.headersSent) res.writeHead(500).end();
-    } finally { this.active--; await transport.close(); await server.close(); }
+    } finally { this.active--; this.completed++; await transport.close(); await server.close(); }
   }
   dispose(): void { this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; this.token = ''; }
 }

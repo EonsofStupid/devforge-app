@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { StandaloneGuidance } from '../apps/vscode-extension/src/standalone.js';
 
+test('internal trace is unavailable when developer diagnostics are disabled', async () => {
+  let url = '';
+  const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async () => ({ status: 'shown' }), () => true, undefined, undefined, () => false);
+  try {
+    await surface.open(); const target = new URL(url);
+    const headers = { Authorization: `Bearer ${new URLSearchParams(target.hash.slice(1)).get('token')}`, Origin: target.origin };
+    assert.equal((await (await fetch(`${target.origin}/state`, { headers })).json() as { developerAllowed: boolean }).developerAllowed, false);
+    assert.equal((await fetch(`${target.origin}/review-trace`, { headers })).status, 403);
+  } finally { surface.dispose(); }
+});
+
 test('standalone window starts without a query and its own input requests a guide', async () => {
   let url = ''; let searches = 0;
   const surface = new StandaloneGuidance(resolve('apps/standalone-ui'), async value => { url = value; }, async () => { searches++; return { status: 'shown' }; });

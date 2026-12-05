@@ -3,7 +3,8 @@ globalThis.DevForgeReplaceView = {
   create(request) {
     const el = id => document.getElementById(`replace-${id}`);
     const dialog = el('dialog');
-    let active, fileIndex = 0, shownPreview, busy = false, dirty = false;
+    let active, fileIndex = 0, shownPreview, busy = false, dirty = false, completed = false;
+    const finishedIds = new Set();
     const post = (path, body) => request(`/replace/${path}`, { method: 'POST', body: JSON.stringify(body) });
     function message(value) { el('status').textContent = value; }
     function updateButtons() {
@@ -26,9 +27,10 @@ globalThis.DevForgeReplaceView = {
       } catch (error) { message(error.message); }
     }
     function present(next) {
+      if (completed || (next && finishedIds.has(next.requestId))) return;
       if (!next) { active = undefined; shownPreview = undefined; if (dialog.open && !busy) dialog.close(); return; }
       if (!active || active.requestId !== next.requestId) {
-        dirty = false; shownPreview = undefined;
+        dirty = false; shownPreview = undefined; completed = false; el('complete').hidden = true; el('work').hidden = false;
         el('query').value = next.terms.query; el('value').value = next.terms.replacement; el('scope').value = next.terms.scope;
         el('results').hidden = true; el('confirm').hidden = true; message('Previewing scans this project. Nothing changes until you approve.');
       }
@@ -36,10 +38,11 @@ globalThis.DevForgeReplaceView = {
       el('project').textContent = next.project || 'Open project';
       if (!dialog.open) dialog.showModal();
       const preview = next.preview;
+      if (next.phase === 'conflict' && !preview) { el('results').hidden = true; shownPreview = undefined; dirty = true; }
       if (preview && preview.id !== shownPreview) {
         shownPreview = preview.id; dirty = false; el('results').hidden = false; el('confirm').hidden = true;
         const warning = preview.incomplete || preview.skipped ? ' The scan is incomplete; narrow the scope before applying.' : '';
-        el('summary').textContent = `${preview.matches} matches in ${preview.files.length} files. ${preview.excluded} binary, unsupported or private files excluded.${warning}`;
+        el('summary').textContent = `${preview.matches} ${preview.matches === 1 ? 'match' : 'matches'} in ${preview.files.length} ${preview.files.length === 1 ? 'file' : 'files'}. ${preview.excluded} binary, unsupported or private files excluded.${warning}`;
         el('files').replaceChildren();
         preview.files.forEach((file, index) => { const button = document.createElement('button'); button.type = 'button'; button.textContent = `${file.path} · ${file.count}`; button.addEventListener('click', () => void showFile(index)); el('files').append(button); });
         if (preview.files.length) void showFile(0); else { el('path').textContent = 'No matches'; el('before').textContent = ''; el('after').textContent = ''; }
@@ -55,9 +58,10 @@ globalThis.DevForgeReplaceView = {
       finally { busy = false; updateButtons(); }
     }
     async function cancel() {
+      if (completed) { completed = false; dialog.close(); return; }
       if (!active || busy) return;
       busy = true; updateButtons();
-      try { await post('cancel', { requestId: active.requestId }); active = undefined; dialog.close(); }
+      try { const requestId = active.requestId; await post('cancel', { requestId }); finishedIds.add(requestId); if (finishedIds.size > 32) finishedIds.delete(finishedIds.values().next().value); active = undefined; dialog.close(); }
       catch (error) { message(error.message); }
       finally { busy = false; updateButtons(); }
     }
@@ -65,14 +69,26 @@ globalThis.DevForgeReplaceView = {
     el('preview').addEventListener('click', () => void preview());
     el('prev').addEventListener('click', () => void showFile(fileIndex - 1));
     el('next').addEventListener('click', () => void showFile(fileIndex + 1));
-    el('apply').addEventListener('click', () => { if (!active?.preview || dirty) return; el('confirm-text').textContent = `Apply ${active.preview.matches} replacements in ${active.preview.files.length} files?`; el('confirm').hidden = false; });
+    el('apply').addEventListener('click', () => { if (!active?.preview || dirty) return; const count = active.preview.matches, files = active.preview.files.length; el('confirm-text').textContent = `Apply ${count} ${count === 1 ? 'replacement' : 'replacements'} in ${files} ${files === 1 ? 'file' : 'files'}?`; el('confirm').hidden = false; });
     el('keep').addEventListener('click', () => { el('confirm').hidden = true; });
     el('confirm-apply').addEventListener('click', async () => {
       if (!active || busy || dirty) return; busy = true; updateButtons(); message('Checking and applying…');
-      try { const result = await post('apply', { requestId: active.requestId }); active = undefined; dialog.close(); document.getElementById('home-status').textContent = result.status === 'applied' ? `Applied ${result.matches} replacements in ${result.files} files. Save in VS Code when ready.` : 'The editor could not verify all changes. Inspect the files.'; }
+      const files = active.preview?.files ?? [], requestId = active.requestId;
+      try {
+        const result = await post('apply', { requestId }); active = undefined; completed = true;
+        finishedIds.add(requestId); if (finishedIds.size > 32) finishedIds.delete(finishedIds.values().next().value);
+        el('work').hidden = true; el('complete').hidden = false;
+        const verified = result.status === 'applied'; el('complete').dataset.state = verified ? 'verified' : 'warning';
+        el('complete-title').textContent = verified ? 'Changes checked' : 'Check these changes';
+        el('complete-match-count').textContent = String(result.matches); el('complete-match-label').textContent = result.matches === 1 ? 'replacement' : 'replacements';
+        el('complete-file-count').textContent = String(result.files); el('complete-file-label').textContent = result.files === 1 ? 'file' : 'files';
+        el('complete-verification').textContent = verified ? 'VS Code reported that editor content matches the preview. Saving is not confirmed; Auto Save may already have saved changes.' : 'VS Code could not verify every change. Inspect the files before continuing.';
+        el('complete-files').replaceChildren(); for (const file of files) { const item = document.createElement('li'); item.textContent = `${file.path} · ${file.count} ${file.count === 1 ? 'match' : 'matches'}`; el('complete-files').append(item); }
+      }
       catch (error) { message(error.message); el('confirm').hidden = true; dirty = true; }
       finally { busy = false; updateButtons(); }
     });
+    el('complete-close').addEventListener('click', () => { completed = false; dialog.close(); });
     el('close').addEventListener('click', () => void cancel()); el('cancel').addEventListener('click', () => void cancel());
     dialog.addEventListener('cancel', event => { event.preventDefault(); void cancel(); });
     return { present };

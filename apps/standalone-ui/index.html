@@ -8,7 +8,7 @@
 </head>
 <body>
   <main class="window">
-    <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><button id="dev-toggle" class="badge" type="button" aria-expanded="false" aria-controls="dev-panel">Developer stats</button></header>
+    <header class="bar"><div class="brand"><span class="logo" aria-hidden="true">✦</span><div><strong>DevForge</strong><small>GUIDED WORKSPACE</small></div></div><button id="dev-toggle" class="badge" type="button" aria-expanded="false" aria-controls="dev-panel" hidden>Developer stats</button></header>
     <aside id="dev-panel" class="dev-panel" aria-label="Developer statistics" hidden><div class="section-label">LOCAL DEVELOPMENT</div><h2>Guide activity</h2><p>These counts cover this window only. No model tokens or cost have been measured.</p><div class="dev-metrics"><div><strong id="dev-started">0</strong><span>Guides started</span></div><div><strong id="dev-opened">0</strong><span>Searches opened</span></div><div><strong id="dev-finished">0</strong><span>Guides finished</span></div></div><p id="dev-duration">Elapsed time: not recorded yet</p><p>Opening a search does not mean a replacement was applied. Closing this window clears these numbers.</p><h3>Review trace</h3><p>Local process memory only; no document content or paths.</p><ol id="dev-trace"></ol></aside>
     <section id="waiting" class="home" aria-labelledby="home-title">
       <div class="eyebrow"><span aria-hidden="true"></span> YOUR SPACE TO LEARN AND DO</div>
@@ -52,7 +52,7 @@
     <header class="document-header"><div><div class="eyebrow"><span aria-hidden="true"></span> YOUR REVIEW SPACE</div><h1 id="document-title">Review document</h1><p id="document-purpose">Read and edit at your own pace.</p></div><button id="document-close" class="icon-close" aria-label="Close document review" type="button">×</button></header>
     <div class="document-meta"><span id="document-path"></span><span id="document-dirty">In sync with the editor</span></div>
     <div id="document-proposal-notice" class="document-proposal-notice" role="note" hidden>Approval returns this text to the assistant; it does not create a file or grant future access.</div>
-    <div class="document-toolbar"><button id="document-dev-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="document-debug">Developer trace</button></div><div id="document-debug" class="document-proposal-notice" hidden><p>No document text or paths are recorded. Tokens and cost are not measured.</p><ol id="document-trace"></ol></div>
+    <div class="document-toolbar"><button id="document-dev-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="document-debug" hidden>Developer trace</button></div><div id="document-debug" class="document-proposal-notice" hidden><p>No document text or paths are recorded. Tokens and cost are not measured.</p><ol id="document-trace"></ol></div>
     <label id="document-preference-row" class="document-proposal-notice" hidden><input id="document-suppress-future" type="checkbox"> <span>Don't show this type of proposal again in this workspace. Future proposals will not be approved automatically.</span></label>
     <div class="document-toolbar"><div class="document-tabs" role="group" aria-label="Document view"><button id="document-read" type="button" aria-pressed="true">Read</button><button id="document-edit" type="button" aria-pressed="false">Edit</button></div><span>Use the outline to navigate</span></div>
     <div class="document-layout"><aside class="document-outline"><div class="section-label">IN THIS DOCUMENT</div><nav id="document-outline" aria-label="Document sections"></nav><p id="document-outline-empty">Headings will appear here as you write.</p><div class="document-help" id="document-help">Take your time. Your edits stay here until you save.</div></aside><div class="document-work"><div id="document-preview" class="document-preview" tabindex="0" aria-label="Readable document"></div><label for="document-editor" class="sr-only">Edit document text</label><textarea id="document-editor" class="document-editor" spellcheck="false" hidden></textarea></div></div>
@@ -63,12 +63,22 @@
   <dialog id="replace-dialog" class="replace-dialog" aria-labelledby="replace-title">
     <header class="document-header"><div><div class="eyebrow">PROJECT REVIEW</div><h1 id="replace-title">Find and replace</h1><p>Project: <strong id="replace-project"></strong> · See the proposed changes before deciding what to do.</p></div><button id="replace-close" class="icon-close" type="button" aria-label="Close replacement review">×</button></header>
     <div class="replace-body">
+      <section id="replace-complete" class="replace-complete" aria-labelledby="replace-complete-title" hidden>
+        <h2 id="replace-complete-title">Changes checked</h2>
+        <p id="replace-complete-summary" role="status"><strong id="replace-complete-match-count"></strong> <span id="replace-complete-match-label"></span> in <strong id="replace-complete-file-count"></strong> <span id="replace-complete-file-label"></span>.</p><p id="replace-complete-verification"></p>
+        <h3>Files included</h3><ul id="replace-complete-files"></ul>
+        <button id="replace-complete-close" class="primary" type="button">Done</button>
+      </section>
+      <div id="replace-work">
       <div class="replace-fields"><label>Find<input id="replace-query" maxlength="1000"></label><label>Replace with<input id="replace-value" maxlength="1000"></label><label>File or folder <small>(optional)</small><input id="replace-scope" maxlength="1000" placeholder="Entire project"></label><button id="replace-preview" type="button" class="primary">Preview changes</button></div>
       <p class="replace-hint">Exact text, matching capital letters. Leave the folder blank to search the project. You can change these terms and preview again.</p>
+      <div class="document-toolbar"><button id="replace-dev-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="replace-debug" hidden>Developer trace</button></div>
+      <div id="replace-debug" class="document-proposal-notice" hidden><p>Local lifecycle and elapsed time. Source text, paths, model tokens and cost are not measured here.</p><ol id="replace-trace"></ol></div>
       <p id="replace-status" role="status" aria-live="polite"></p>
       <div id="replace-results" hidden><p id="replace-summary" class="replace-summary"></p><div class="replace-layout"><nav id="replace-files" aria-label="Files with matches"></nav><section class="replace-content"><div class="replace-path"><strong id="replace-path"></strong><span id="replace-position"></span></div><div class="replace-compare"><section><h2>Before</h2><pre id="replace-before"></pre></section><section><h2>After</h2><pre id="replace-after"></pre></section></div><div class="replace-nav"><button id="replace-prev" type="button" class="ghost">← Previous file</button><button id="replace-next" type="button" class="ghost">Next file →</button></div></section></div></div>
       <div id="replace-confirm" class="replace-confirm" hidden><strong id="replace-confirm-text"></strong><button id="replace-confirm-apply" class="primary" type="button">Yes, apply changes</button><button id="replace-keep" class="ghost" type="button">Keep reviewing</button></div>
-      <footer class="document-footer"><button id="replace-cancel" type="button" class="ghost">Cancel</button><div><span>Changes are checked again and remain unsaved.</span><button id="replace-apply" type="button" class="primary" disabled>Apply all changes</button></div></footer>
+      <footer class="document-footer"><button id="replace-cancel" type="button" class="ghost">Cancel</button><div><span>Changes are checked again; saving is not guaranteed.</span><button id="replace-apply" type="button" class="primary" disabled>Apply all changes</button></div></footer>
+      </div>
     </div>
   </dialog>
   <script src="/replace-view.js"></script>

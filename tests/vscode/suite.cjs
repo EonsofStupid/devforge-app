@@ -13,7 +13,7 @@ exports.run = async function run() {
   assert.ok(commands.includes('devforge.open'), 'DevForge open command is registered');
   assert.ok(commands.includes('devforge.reviewFile'), 'DevForge document review command is registered');
   assert.ok(commands.includes('devforge.standaloneGuide'), 'Standalone guide command is registered');
-  assert.ok(extension.packageJSON.contributes.keybindings.some(binding => binding.command === 'devforge.standaloneGuide' && binding.key === 'ctrl+shift+q'), 'The package declares the requested Windows shortcut');
+  assert.ok(extension.packageJSON.contributes.keybindings.some(binding => binding.command === 'devforge.open' && binding.key === 'ctrl+shift+q'), 'The shortcut opens the DevForge view inside VS Code');
   const document = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'plan.md')));
   await vscode.window.showTextDocument(document);
   assert.match(document.getText(), /Original content/);
@@ -71,6 +71,12 @@ exports.run = async function run() {
   await fs.writeFile(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'added.md'), 'Updated\n');
   await assert.rejects(() => api.workspaceReplace.apply(changedSet.id), /changed since the preview/);
   await fs.unlink(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'added.md'));
+  const bulk = path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'bulk');
+  await fs.mkdir(bulk);
+  await Promise.all(Array.from({ length: 505 }, (_, index) => fs.writeFile(path.join(bulk, `file-${index}.txt`), index === 504 ? 'unique-bulk-needle' : 'ordinary text')));
+  const bulkPreview = await api.workspaceReplace.create('unique-bulk-needle', 'replacement', 'bulk');
+  assert.equal(bulkPreview.incomplete, false, 'Projects are not truncated at 500 files');
+  assert.equal(bulkPreview.matches, 1);
   await assert.rejects(() => api.workspaceReplace.create('Updated', 'Final', '../outside'), /project-relative/);
   const restore = new vscode.WorkspaceEdit();
   restore.replace(document.uri, new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)), '# Revised plan\n\nSaved via DevForge.\n');
@@ -78,6 +84,11 @@ exports.run = async function run() {
   }
   await api.bridge.start();
   const firstPair = await api.pairedRelayConfig();
+  await api.pairing.stop();
+  await api.context.globalState.update('devforge.autoStartPairedBridge', undefined);
+  assert.equal(api.bridge.stats().running, false);
+  assert.equal(await api.restorePairedBridge(), true, 'A pairing from an earlier release can restore without a new setting');
+  assert.equal(api.bridge.stats().running, true);
   const firstBridgeToken = api.bridge.config.headers.Authorization;
   const firstAnnouncement = await fs.readFile(firstPair.env.DEVFORGE_DISCOVERY_FILE, 'utf8');
   assert.ok(!firstAnnouncement.includes(firstBridgeToken), 'Announcement does not expose the live bearer token');
@@ -156,9 +167,18 @@ exports.run = async function run() {
     assert.equal((await callTool(72, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'reviewing');
     const appliedReview = await local('apply', { requestId: started.requestId });
     assert.equal(appliedReview.status, 'applied');
+    assert.equal(appliedReview.verification, 'editor_content_matches_preview');
+    assert.equal(appliedReview.persisted, false, 'A native edit is not claimed as saved');
+    assert.equal(appliedReview.affected[0].path, 'second.md');
     assert.match(before.getText(), /Reviewed/);
-    assert.equal((await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'applied');
+    const outcome = await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId });
+    assert.equal(outcome.status, 'applied'); assert.equal(outcome.affected[0].path, 'second.md');
+    const trace = await (await fetch(`${surface.origin}/review-trace`, { headers })).json();
+    const events = trace.events.filter(event => event.requestId === started.requestId);
+    assert.deepEqual(events.map(event => event.phase), ['requested', 'preview_requested', 'preview_ready', 'apply_requested', 'applied']);
+    assert.ok(!JSON.stringify(events).includes('second.md') && !JSON.stringify(events).includes('Reviewed'), 'Trace does not retain file names or terms');
   }
+  if (process.env.DEVFORGE_TEST_CODEX_EXE) await require('./codex-app-server.cjs')({ api, workspace: process.env.DEVFORGE_TEST_WORKSPACE, standaloneUrl });
   const standaloneResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ui_start_guidance', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
   const standaloneResult = (await standaloneResponse.json()).result.structuredContent;
   assert.equal(standaloneResult.status, 'accepted', 'MCP request starts the separate guidance runtime');
@@ -283,5 +303,6 @@ exports.run = async function run() {
   await fetch(`${standalone.origin}/document/cancel`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: rejected.requestId }) });
   assert.equal((await (await rejectedCall).json()).result.structuredContent.status, 'rejected');
   api.bridge.dispose();
+  console.log(`Pairing state before restart: marker=${!!api.context.globalState.get('devforge.autoStartPairedBridge')}; key-present=${!!(await api.context.secrets.get('devforge.localPairingKey'))}`);
   console.log('PASS: VS Code activation, native reference provider, review/save and authenticated extension-host MCP');
 };

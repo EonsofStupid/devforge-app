@@ -38,3 +38,19 @@ establish a reusable golden pattern after its visible, end-to-end behavior is
 demonstrated. A later user-facing organization experience should help people
 create and sort project files and folders using configurable patterns; do not
 claim that automatic organization already exists.
+
+DevForge surfaces should be spacious, dismissible and easy to reopen; they can
+be full VS Code editor views or separate windows. Ctrl+Shift+Q inside VS Code
+should open the DevForge view. A cross-application shortcut needs a distinct
+desktop integration. Future project relationship visuals should express scoped,
+directional permissions, and workflow steps should require observable evidence
+before dependent steps proceed. Develop baselines from measured supervised
+usage and let people customize defaults; do not claim token savings before
+measurement. Prove the search-and-replace workflow first.
+
+An internal developer interface should help inspect actual latency, failures,
+review effort, provenance and provider-reported token usage, and compare
+equivalent workflows. Context-sensitive clarification should use reusable UI
+with choices and examples; focused follow-up sessions require user consent and
+a supported client. Return a reviewed, compact structured reduction to the
+originating chat without losing unresolved conflicts or original evidence.

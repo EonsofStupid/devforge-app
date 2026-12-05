@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 
 type Entry = { uri: vscode.Uri; path: string; version: number; before: string; after: string; count: number };
 type Preview = { id: string; query: string; replacement: string; scope: string; entries: Entry[]; incomplete: boolean; skipped: number; excluded: number };
-const LIMIT = 500;
-const MAX_SIZE = 1000000;
+const MAX_SIZE = 10000000;
+const MAX_PREVIEW_CHARACTERS = 50000000;
 
 /** Literal, case-sensitive replacement. This is deliberately not semantic rename. */
 export class WorkspaceReplace {
@@ -28,15 +28,15 @@ export class WorkspaceReplace {
       const info = await stat(target.fsPath);
       pattern = info.isDirectory() ? `${prefix}/**/*` : prefix;
     }
-    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, pattern), '**/{.git,node_modules}/**', LIMIT + 1);
-    let incomplete = uris.length > LIMIT;
+    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, pattern), '**/{.git,node_modules}/**');
+    let incomplete = false;
     const base = await realpath(folder.uri.fsPath);
     const entries: Entry[] = [];
     let skipped = 0;
     let excluded = 0;
-    let scannedCharacters = 0;
+    let previewCharacters = 0;
     let totalMatches = 0;
-    for (const uri of uris.slice(0, LIMIT)) {
+    for (const uri of uris) {
       const relative = path.relative(folder.uri.fsPath, uri.fsPath).split(path.sep).join('/');
       if (prefix && relative !== prefix && !relative.startsWith(prefix + '/')) continue;
       if (relative.startsWith('.ai/sessions/') || relative.startsWith('.ai/experiments/')) { excluded++; continue; }
@@ -51,16 +51,15 @@ export class WorkspaceReplace {
         const doc = await vscode.workspace.openTextDocument(uri);
         const before = doc.getText();
         if (before.length > MAX_SIZE) { skipped++; continue; }
-        scannedCharacters += before.length;
-        if (scannedCharacters > 10000000) { incomplete = true; break; }
         let count = 0; let offset = 0;
         while ((offset = before.indexOf(query, offset)) !== -1) {
           count++; offset += query.length;
           if (totalMatches + count > 10000) break;
         }
-        if (totalMatches + count > 10000 || before.length + count * (replacement.length - query.length) > 10000000) { incomplete = true; break; }
+        const afterLength = before.length + count * (replacement.length - query.length);
+        if (totalMatches + count > 10000 || afterLength > MAX_SIZE || (count && previewCharacters + before.length + afterLength > MAX_PREVIEW_CHARACTERS)) { incomplete = true; break; }
         totalMatches += count;
-        if (count) entries.push({ uri, path: relative, version: doc.version, before, after: before.split(query).join(replacement), count });
+        if (count) { previewCharacters += before.length + afterLength; entries.push({ uri, path: relative, version: doc.version, before, after: before.split(query).join(replacement), count }); }
       } catch { skipped++; }
     }
     entries.sort((a, b) => a.path.localeCompare(b.path));
@@ -111,6 +110,6 @@ export class WorkspaceReplace {
     for (let i = 0; i < docs.length; i++) edit.replace(docs[i].uri, new vscode.Range(docs[i].positionAt(0), docs[i].positionAt(p.entries[i].before.length)), p.entries[i].after);
     if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code did not apply the changes.');
     const verified = docs.every((doc, i) => doc.getText() === p.entries[i].after);
-    return { status: verified ? 'applied' : 'verification_failed', files: docs.length, matches: p.entries.reduce((n, e) => n + e.count, 0), persisted: false };
+    return { status: verified ? 'applied' : 'verification_failed', verification: verified ? 'editor_content_matches_preview' : 'mismatch', files: docs.length, matches: p.entries.reduce((n, e) => n + e.count, 0), persisted: false };
   }
 }

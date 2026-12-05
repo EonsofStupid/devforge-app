@@ -21,12 +21,14 @@ The VS Code extension is a first usable slice. It presents document review,
 learning and native Find and Replace, with an opt-in local MCP endpoint.
 Theia compatibility and specific Codex/Claude connections remain to be tested.
 
-On Windows with Edge or Chrome, **Ctrl+Shift+Q** opens the separate DevForge
+In VS Code, **Ctrl+Shift+Q** opens the DevForge editor view. On Windows with
+Edge or Chrome, **DevForge: Open Standalone Search Guide** opens the separate
 window. Choose a workspace document to read, navigate, edit and save, or start
-a guided search. MCP clients can request document review with
-`ui_review_workspace_document` or request a guide with `ui_start_guidance`.
-The VS Code host saves reviewed documents and opens its native search; the
-guide does not apply replacements. See [interaction fabric](docs/interaction-fabric.md).
+a guided search. A replacement request can also open a separate preview with
+file navigation, explicit confirmation, and an editor-content verification
+outcome. MCP clients can request it with `ide_preview_workspace_replace` and
+poll `ide_workspace_replace_status`. The older `ui_start_guidance` guide opens
+native search but does not apply replacements. See [interaction fabric](docs/interaction-fabric.md).
 
 The product goal is a clear visual layer over the IDE: people can absorb and
 interact with files, folders and code, review changes at their own pace, and

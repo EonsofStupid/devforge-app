@@ -33,4 +33,30 @@ async function read(file, key) {
   if (!urlPattern.test(config.url) || !/^Bearer [a-f0-9]{64}$/.test(config.headers?.Authorization || '')) throw new Error('Invalid local endpoint.');
   return config;
 }
-module.exports = { publish, read };
+
+// The registry contains only authenticated encrypted announcements. A client
+// must identify its real working directory; never fall back to another project.
+async function select(directory, key, workingDirectory) {
+  const normalize = value => process.platform === 'win32' ? value.toLowerCase() : value;
+  const cwd = normalize(await fs.realpath(workingDirectory));
+  const names = (await fs.readdir(directory)).filter(name => /^[a-f0-9-]{36}\.json$/.test(name));
+  if (names.length > 256) throw new Error('Too many bridge announcements; clean up the registry.');
+  const candidates = [];
+  async function candidate(name) {
+    try {
+      const config = await read(path.join(directory, name), key);
+      if (typeof config.workspace !== 'string' || !path.isAbsolute(config.workspace)) return;
+      const root = normalize(await fs.realpath(config.workspace));
+      const relative = path.relative(root, cwd);
+      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
+      const response = await fetch(config.url, { method: 'GET', headers: config.headers, signal: AbortSignal.timeout(750) });
+      if (response.status === 405) candidates.push({ root, config });
+    } catch { /* Missing, invalid or stopped hosts are not candidates. */ }
+  }
+  for (let i = 0; i < names.length; i += 16) await Promise.all(names.slice(i, i + 16).map(candidate));
+  candidates.sort((a, b) => b.root.length - a.root.length);
+  if (!candidates.length) throw new Error('No running DevForge host matches this project.');
+  if (candidates.length > 1 && candidates[0].root.length === candidates[1].root.length) throw new Error('More than one DevForge window matches this project. Close one or choose a single host.');
+  return candidates[0].config;
+}
+module.exports = { publish, read, select };

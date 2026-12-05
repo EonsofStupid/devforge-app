@@ -1,5 +1,22 @@
 # Upstream audit — 2026-12-03
 
+## Codex and VS Code recheck — 2026-12-05
+
+- [Codex MCP configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+  documents stdio server commands, working directories and environment variables.
+  An installed Codex app-server was tested against the project-bound relay in an
+  isolated VS Code host. This does not prove every desktop chat uses the same
+  server working directory.
+- [VS Code activation events](https://code.visualstudio.com/api/references/activation-events)
+  describe `onStartupFinished`; [workspace trust](https://code.visualstudio.com/api/extension-guides/workspace-trust)
+  describes the trust checks and grant event. The bridge uses these APIs after
+  initial pairing; actual full process restart remains to be verified on a profile
+  with persistent test storage.
+- [VS Code search API discussion](https://code.visualstudio.com/updates/v1_92#_search-apis)
+  describes `findTextInFiles` as a proposed API. The installed stable VS Code
+  declarations do not expose it. DevForge uses `findFiles` and document APIs;
+  it must not claim its search shares all native search semantics.
+
 ## Bridge and plugin recheck — 2026-12-04
 
 - [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins)

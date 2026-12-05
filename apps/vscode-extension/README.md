@@ -16,9 +16,13 @@ Use **DevForge: Stop MCP Bridge** to stop it. Treat the copied token as a secret
 
 Experimental paired stdio configurations are available through **DevForge: Copy
 Paired Codex Configuration** and **DevForge: Copy Paired MCP Relay
-Configuration**. They can follow a restarted bridge after it is started again.
-The pairing key in the copied configuration is a secret. This is single-publisher
-local development, not per-client permissions or verified multi-window support.
+Configuration**. After pairing, trusted single-folder local workspaces attempt
+to restore their bridge automatically. New configurations use encrypted,
+project-bound announcements; they reject ambiguous active windows. The pairing
+key in the copied configuration is a secret. This is not per-client permission.
+The upgraded stable relay also detects the registry for older paired
+configurations. If no registry exists, older configurations use the legacy
+last-publisher mechanism; copy a fresh paired configuration if needed.
 From 0.1.13 onward the relay path is stored outside the versioned extension
 directory. Copy an older paired configuration once more to migrate; subsequent
 compatible extension updates preserve that entry point. Moving VS Code, changing
@@ -45,8 +49,9 @@ The guided Find and Replace presents the proposed terms and waits for the user
 to choose whether to open the native search. Its MCP acknowledgement means the
 guide was requested, not that a search or replacement was completed.
 
-On Windows with Edge or Chrome, press **Ctrl+Shift+Q** to open the separate
-DevForge window directly. Choose a workspace document there to read, navigate,
+In VS Code, **Ctrl+Shift+Q** opens the DevForge editor view. On Windows with
+Edge or Chrome, **DevForge: Open Standalone Search Guide** opens the separate
+DevForge window. A global shortcut from another app is not implemented. Choose a workspace document there to read, navigate,
 edit and save, or start a guided search. `ui_review_workspace_document` lets an
 MCP client request a workspace plan or ADR review and receive the user's save or
 cancel outcome. `ui_start_guidance` requests the guided search
@@ -55,9 +60,11 @@ state and eventual outcome. The standalone window is a first portable surface,
 served by the running VS Code extension, and is not always-on-top. Its native
 search button opens VS Code search; it does not apply a replacement.
 
-The separate window includes a Developer stats toggle showing guide starts,
-observed search openings, completions and elapsed time for that window only.
-It does not measure tokens, provider cost, accuracy, or replacement outcomes.
+The separate window includes developer traces in extension-development mode or
+when the user enables the application setting `devforge.internalDiagnostics`.
+It shows local guide counts and bounded review/replacement lifecycle events and
+elapsed time; it does not include source text or file paths. It does not measure
+model tokens, provider cost or accuracy. The trace is in process memory only.
 
 `ui_review_instruction` asks the developer to review a proposed workspace rule
 or memory. The separate window shows its scope and text, allows editing, and
@@ -114,12 +121,14 @@ The review is bound to the trusted, single local project that was open when it
 was requested. Switching project cancels a pending review. The separate window
 uses a host-neutral review lifecycle and a VS Code implementation for scanning
 and editing. A connected client still needs the paired bridge started. Actual
-Codex desktop and CLI invocation and reconnect-on-restart have not yet been
-verified for this workflow. The separate review was visually exercised using
-fixture data; this is not a visual test of a real Codex request.
+An installed Codex app-server was exercised against an isolated VS Code host
+using simulated local decisions. The separate review was also exercised using
+fixture data. A Codex desktop or CLI chat driving the visible window and a full
+VS Code process restart are not yet verified.
 
-Search is case-sensitive literal text only, and scans at most 500 files of up
-to 1 MB each, 10 million text characters total, and 10,000 matches. `.git`,
+Search is case-sensitive literal text only, and scans workspace files of up
+to 10 MB each. Previewing is bounded to 10,000 matches and 50 million characters
+of affected before/after text. `.git`,
 `node_modules`, binary, non-UTF-8 and private `.ai`
 session/experiment files are excluded. If a scan hits its limit or encounters
 an inaccessible or oversized file, application is disabled; narrow the scope.

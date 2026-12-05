@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('standalone guide reports presentation and follows host state through a user-controlled search', async () => {
-  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace'];
+  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace','replace-dev-toggle','replace-debug','replace-trace'];
   const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', value: '', hidden: false, disabled: false, classList: { toggle() {} }, setAttribute() {}, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
   const callbacks = {};
   const requestId = 'e3b0c442-98fc-4c14-9afb-f4c8996fb924';
@@ -42,8 +42,8 @@ test('standalone guide reports presentation and follows host state through a use
 });
 
 test('replacement view previews and requires a separate group confirmation', async () => {
-  const ids = ['dialog','query','value','scope','status','preview','apply','confirm-apply','results','confirm','summary','files','path','position','before','after','prev','next','project','confirm-text','keep','close','cancel'];
-  function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, children: [], addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, showModal() { this.open = true; }, close() { this.open = false; } }; }
+  const ids = ['dialog','query','value','scope','status','preview','apply','confirm-apply','results','confirm','summary','files','path','position','before','after','prev','next','project','confirm-text','keep','close','cancel','work','complete','complete-title','complete-summary','complete-match-count','complete-match-label','complete-file-count','complete-file-label','complete-verification','complete-files','complete-close'];
+  function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, showModal() { this.open = true; }, close() { this.open = false; } }; }
   const elements = Object.fromEntries(ids.map(id => [`replace-${id}`, element()])); elements['home-status'] = element();
   const context = vm.createContext({ document: { getElementById: id => elements[id], createElement: () => element() }, Error });
   vm.runInContext(await readFile(new URL('./replace-view.js', import.meta.url), 'utf8'), context);
@@ -60,7 +60,15 @@ test('replacement view previews and requires a separate group confirmation', asy
   elements['replace-apply'].click(); assert.equal(elements['replace-confirm'].hidden, false);
   assert.ok(!calls.includes('/replace/apply'), 'A first click does not apply changes');
   await elements['replace-confirm-apply'].click();
-  assert.ok(calls.includes('/replace/apply')); assert.match(elements['home-status'].textContent, /Applied 1/);
+  assert.ok(calls.includes('/replace/apply')); assert.equal(elements['replace-complete'].hidden, false);
+  assert.equal(elements['replace-complete-match-count'].textContent, '1'); assert.equal(elements['replace-complete-file-count'].textContent, '1');
+  assert.equal(elements['replace-complete-files'].children[0].textContent, 'src/a.ts · 1 match');
+  assert.match(elements['replace-complete-verification'].textContent, /Saving is not confirmed/);
+  view.present({ requestId: 'r', terms, preview, project: 'Demo' });
+  assert.equal(elements['replace-complete'].hidden, false, 'A stale poll cannot replace the final outcome');
+  elements['replace-complete-close'].click(); assert.equal(elements['replace-dialog'].open, false);
+  view.present({ requestId: 'r', terms, preview, project: 'Demo' });
+  assert.equal(elements['replace-dialog'].open, false, 'A stale poll cannot reopen a finished review');
 });
 
 test('document structure parser preserves safe text and real heading offsets', async () => {

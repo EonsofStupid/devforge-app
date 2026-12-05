@@ -16,8 +16,9 @@ contains a secret. Do not post it or commit it to a repository.
 
 For experimental pairing, run **DevForge: Copy Paired Codex Configuration** and
 add the copied TOML to the user's configuration without removing other entries.
-Restart Codex. Start the bridge again after restarting VS Code. This configuration
-has not yet been tested in the actual Codex desktop client.
+Restart Codex. After pairing, trusted single-folder workspaces attempt to restore
+the bridge on startup. The installed Codex app-server was tested in an isolated
+profile; a desktop chat and complete VS Code process restart remain unverified.
 
 In VS Code run **DevForge: Copy Codex MCP Configuration**. Add the copied TOML
 to Codex's user configuration, preserving any existing server entries. Reload
@@ -32,7 +33,7 @@ and [configuration reference](https://learn.chatgpt.com/docs/config-file/config-
 
 For experimental pairing, run **DevForge: Copy Paired MCP Relay Configuration**
 and merge its `devforge` entry into the existing local Claude Desktop config.
-Start the bridge again after restarting VS Code. Claude Desktop has not been tested.
+The bridge attempts to restore after restarting VS Code. Claude Desktop has not been tested.
 
 In VS Code run **DevForge: Copy Claude Desktop MCP Configuration**. Merge the
 copied `devforge` entry into Claude Desktop's local MCP configuration; preserve
@@ -66,9 +67,10 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
   user chooses to scan and then may apply. `ide_workspace_replace_status` takes
   the request ID and reports compact progress, affected paths and outcome.
   This flow has been exercised in an isolated VS Code host using an MCP client
-  and simulated surface decisions. The separate window has also been exercised
-  visually with fixture data; actual Codex desktop/CLI use still requires
-  verification. Status includes `termsChanged` if the
+  and simulated surface decisions. An installed Codex app-server also issued
+  the request and retrieved the result from the isolated VS Code host. The
+  separate window was exercised visually with fixture data; actual Codex
+  desktop/CLI chat use still requires verification. Status includes `termsChanged` if the
   person changed the requested terms; it does not return those terms or file
   contents to the assistant.
 - `ui_present_document` accepts a versioned `plan` or `adr` signal with a fresh
@@ -108,9 +110,15 @@ relay are a first local bridge, not that finished plugin. The paired relay reads
 an AES-GCM encrypted endpoint announcement. Its pairing key is held by VS Code's
 secret storage and copied into client configuration. Treat that configuration
 as a secret: anyone with it can access this local bridge. This is not per-client
-authorization. The announcement represents the most recent publisher; concurrent
-VS Code windows and workspace selection are not supported safely. The bridge is
-opt-in and must be started again after VS Code restarts. Starting with 0.1.13,
+authorization. Newly copied configurations select an encrypted announcement
+matching the client's working directory and fail closed if multiple live windows
+match. The upgraded stable relay also discovers the registry for older paired
+configurations. If no registry is present, those configurations retain the
+legacy last-publisher behavior. Older versioned relay paths may require recopying.
+After initial pairing, trusted single-folder local workspaces attempt automatic
+startup. A full VS Code process restart has not been verified: this machine's
+isolated test profile used in-memory storage while other VS Code windows were open.
+Starting with 0.1.13,
 the relay entry point lives in stable extension storage; compatible updates
 switch content-addressed relay assets while preserving that entry point. A
 configuration copied from 0.1.12 or earlier must be recopied once to migrate.

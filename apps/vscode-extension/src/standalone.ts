@@ -26,7 +26,8 @@ export class StandaloneGuidance {
   private notice?: string;
   private documentReview?: DocumentReview;
   private readonly replaceReview?: ReplaceReview;
-  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>, private readonly canStart: () => boolean = () => true, private readonly pickDocument?: () => Promise<{status: string}>, replaceHost?: ReplaceHost) { if (replaceHost) this.replaceReview = new ReplaceReview(replaceHost); }
+  private replaceStarted?: { id: string; at: number };
+  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>, private readonly canStart: () => boolean = () => true, private readonly pickDocument?: () => Promise<{status: string}>, replaceHost?: ReplaceHost, private readonly canTrace: () => boolean = () => true) { if (replaceHost) this.replaceReview = new ReplaceReview(replaceHost); }
 
   async requestReplace(terms: ReplaceTerms): Promise<Record<string, unknown>> {
     if (!termsSchema.safeParse(terms).success) return { status: 'invalid' };
@@ -34,11 +35,16 @@ export class StandaloneGuidance {
     if (this.documentReview || this.runtime.snapshot().active) return { status: 'busy' };
     const result = this.replaceReview.request(terms);
     if (result.status !== 'requested') return result;
+    this.replaceStarted = { id: result.requestId!, at: Date.now() };
+    this.traceReplace(result.requestId!, 'requested');
     const opened = await this.open();
     if (opened.status === 'error') { this.replaceReview.fail(); return { status: 'error', requestId: result.requestId }; }
     return result;
   }
   replaceStatus(id: string): Record<string, unknown> { return this.replaceReview?.status(id) ?? { status: 'unsupported' }; }
+  private traceReplace(id: string, phase: string): void {
+    if (this.canTrace() && this.replaceStarted?.id === id) this.reviewTrace.add(id, 'workspace.replace', phase, this.replaceStarted.at);
+  }
 
   private remember(id: string, value: Record<string, unknown>): void {
     this.outcomes.set(id, value);
@@ -134,15 +140,15 @@ export class StandaloneGuidance {
         try {
           if (req.url === '/replace/request') { const parsed = termsSchema.parse(body); this.json(res, 200, await this.requestReplace(parsed)); return; }
           const base = z.object({ requestId: z.string().uuid() });
-          if (req.url === '/replace/preview') { const data = base.extend({ terms: termsSchema }).strict().parse(body); this.json(res, 200, { active: await this.replaceReview.preview(data.requestId, data.terms) }); return; }
+          if (req.url === '/replace/preview') { const data = base.extend({ terms: termsSchema }).strict().parse(body); this.traceReplace(data.requestId, 'preview_requested'); try { const active = await this.replaceReview.preview(data.requestId, data.terms); this.traceReplace(data.requestId, 'preview_ready'); this.json(res, 200, { active }); } catch (error) { this.traceReplace(data.requestId, 'preview_error'); throw error; } return; }
           if (req.url === '/replace/file') { const data = base.extend({ index: z.number().int().min(0) }).strict().parse(body); this.json(res, 200, { file: this.replaceReview.file(data.requestId, data.index) }); return; }
-          if (req.url === '/replace/apply') { const data = base.strict().parse(body); this.json(res, 200, await this.replaceReview.apply(data.requestId)); return; }
-          if (req.url === '/replace/cancel') { const data = base.strict().parse(body); this.json(res, 200, this.replaceReview.cancel(data.requestId)); return; }
+          if (req.url === '/replace/apply') { const data = base.strict().parse(body); this.traceReplace(data.requestId, 'apply_requested'); try { const result = await this.replaceReview.apply(data.requestId); this.traceReplace(data.requestId, String(result.status)); this.json(res, 200, result); } catch (error) { this.traceReplace(data.requestId, 'apply_error'); throw error; } return; }
+          if (req.url === '/replace/cancel') { const data = base.strict().parse(body); const result = this.replaceReview.cancel(data.requestId); this.traceReplace(data.requestId, 'cancelled'); this.json(res, 200, result); return; }
           res.writeHead(404).end(); return;
         } catch (error) { this.json(res, 409, { message: error instanceof Error ? error.message : 'Could not complete the review.' }); return; }
       }
-      if (req.method === 'GET' && req.url === '/state') { this.json(res, 200, { ...this.runtime.snapshot(), notice: this.notice }); return; }
-      if (req.method === 'GET' && req.url === '/review-trace') { this.json(res, 200, { events: this.reviewTrace.snapshot() }); return; }
+      if (req.method === 'GET' && req.url === '/state') { this.json(res, 200, { ...this.runtime.snapshot(), notice: this.notice, developerAllowed: this.canTrace() }); return; }
+      if (req.method === 'GET' && req.url === '/review-trace') { if (!this.canTrace()) { res.writeHead(403).end(); return; } this.json(res, 200, { events: this.reviewTrace.snapshot() }); return; }
       if (req.method === 'GET' && req.url === '/document') {
         if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
         this.json(res, 200, { active: this.documentReview?.document ?? null }); return;
