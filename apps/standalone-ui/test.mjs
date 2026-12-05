@@ -12,7 +12,7 @@ test('standalone guide reports presentation and follows host state through a use
   const messages = [];
   const fetch = async (path, options = {}) => {
     assert.equal(options.headers.Authorization, 'Bearer fixture-secret');
-    if (path === '/document') return { ok: true, async json() { return { active: null }; } };
+    if (path === '/document' || path === '/replace') return { ok: true, async json() { return { active: null }; } };
     let result;
     if (path === '/action') {
       const message = JSON.parse(options.body); messages.push(message);
@@ -24,7 +24,7 @@ test('standalone guide reports presentation and follows host state through a use
     } else if (path === '/close') messages.push({ type: 'close', ...JSON.parse(options.body), keepalive: options.keepalive });
     return { ok: true, async json() { return { ...structuredClone(state), result }; } };
   };
-  const context = vm.createContext({ document: { getElementById: id => elements[id] }, DevForgeDocumentView: { create() { return { present() {}, isOpen() { return false; }, missing() {} }; } }, location: { hash: '#token=fixture-secret' }, window: { addEventListener(type, listener) { callbacks[type] = listener; } }, URLSearchParams, fetch, setInterval() {} });
+  const context = vm.createContext({ document: { getElementById: id => elements[id] }, DevForgeReplaceView: { create() { return { present() {} }; } }, DevForgeDocumentView: { create() { return { present() {}, isOpen() { return false; }, missing() {} }; } }, location: { hash: '#token=fixture-secret' }, window: { addEventListener(type, listener) { callbacks[type] = listener; } }, URLSearchParams, fetch, setInterval() {} });
   vm.runInContext(await readFile(new URL('./app.js', import.meta.url), 'utf8'), context);
   const waitFor = async predicate => { for (let i = 0; i < 50; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error('UI action did not settle'); };
   await waitFor(() => state.active.phase === 'presented' && !elements.next.disabled);
@@ -39,6 +39,28 @@ test('standalone guide reports presentation and follows host state through a use
   assert.equal(elements['dev-started'].textContent, '1');
   assert.equal(elements['dev-opened'].textContent, '1');
   assert.equal(elements['dev-finished'].textContent, '1');
+});
+
+test('replacement view previews and requires a separate group confirmation', async () => {
+  const ids = ['dialog','query','value','scope','status','preview','apply','confirm-apply','results','confirm','summary','files','path','position','before','after','prev','next','project','confirm-text','keep','close','cancel'];
+  function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, children: [], addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, showModal() { this.open = true; }, close() { this.open = false; } }; }
+  const elements = Object.fromEntries(ids.map(id => [`replace-${id}`, element()])); elements['home-status'] = element();
+  const context = vm.createContext({ document: { getElementById: id => elements[id], createElement: () => element() }, Error });
+  vm.runInContext(await readFile(new URL('./replace-view.js', import.meta.url), 'utf8'), context);
+  const terms = { query: 'old', replacement: 'new', scope: '' };
+  const preview = { id: 'p', ...terms, matches: 1, files: [{ path: 'src/a.ts', count: 1 }], incomplete: false, skipped: 0, excluded: 0 };
+  const calls = [];
+  const request = async (url, options) => { calls.push(url); if (url.endsWith('/preview')) return { active: { requestId: 'r', terms, preview, project: 'Demo' } }; if (url.endsWith('/file')) return { file: { path: 'src/a.ts', before: 'old', after: 'new' } }; if (url.endsWith('/apply')) return { status: 'applied', files: 1, matches: 1 }; throw new Error('Unexpected action'); };
+  const view = context.DevForgeReplaceView.create(request);
+  view.present({ requestId: 'r', terms, project: 'Demo' });
+  assert.equal(elements['replace-dialog'].open, true);
+  assert.equal(elements['replace-apply'].disabled, true);
+  elements['replace-preview'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(elements['replace-before'].textContent, 'old'); assert.equal(elements['replace-after'].textContent, 'new');
+  elements['replace-apply'].click(); assert.equal(elements['replace-confirm'].hidden, false);
+  assert.ok(!calls.includes('/replace/apply'), 'A first click does not apply changes');
+  await elements['replace-confirm-apply'].click();
+  assert.ok(calls.includes('/replace/apply')); assert.match(elements['home-status'].textContent, /Applied 1/);
 });
 
 test('document structure parser preserves safe text and real heading offsets', async () => {
