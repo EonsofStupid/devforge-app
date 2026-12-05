@@ -60,6 +60,18 @@
     <p id="document-status" class="document-status" role="status" aria-live="polite"></p>
     <footer class="document-footer"><button id="document-cancel" class="ghost" type="button">Close</button><div><span id="document-footer-help">Changes are checked before saving.</span><button id="document-save" class="primary" type="button">Save changes <span aria-hidden="true">↗</span></button></div></footer>
   </dialog>
+  <dialog id="replace-dialog" class="replace-dialog" aria-labelledby="replace-title">
+    <header class="document-header"><div><div class="eyebrow">PROJECT REVIEW</div><h1 id="replace-title">Find and replace</h1><p>Project: <strong id="replace-project"></strong> · See the proposed changes before deciding what to do.</p></div><button id="replace-close" class="icon-close" type="button" aria-label="Close replacement review">×</button></header>
+    <div class="replace-body">
+      <div class="replace-fields"><label>Find<input id="replace-query" maxlength="1000"></label><label>Replace with<input id="replace-value" maxlength="1000"></label><label>File or folder <small>(optional)</small><input id="replace-scope" maxlength="1000" placeholder="Entire project"></label><button id="replace-preview" type="button" class="primary">Preview changes</button></div>
+      <p class="replace-hint">Exact text, matching capital letters. Leave the folder blank to search the project. You can change these terms and preview again.</p>
+      <p id="replace-status" role="status" aria-live="polite"></p>
+      <div id="replace-results" hidden><p id="replace-summary" class="replace-summary"></p><div class="replace-layout"><nav id="replace-files" aria-label="Files with matches"></nav><section class="replace-content"><div class="replace-path"><strong id="replace-path"></strong><span id="replace-position"></span></div><div class="replace-compare"><section><h2>Before</h2><pre id="replace-before"></pre></section><section><h2>After</h2><pre id="replace-after"></pre></section></div><div class="replace-nav"><button id="replace-prev" type="button" class="ghost">← Previous file</button><button id="replace-next" type="button" class="ghost">Next file →</button></div></section></div></div>
+      <div id="replace-confirm" class="replace-confirm" hidden><strong id="replace-confirm-text"></strong><button id="replace-confirm-apply" class="primary" type="button">Yes, apply changes</button><button id="replace-keep" class="ghost" type="button">Keep reviewing</button></div>
+      <footer class="document-footer"><button id="replace-cancel" type="button" class="ghost">Cancel</button><div><span>Changes are checked again and remain unsaved.</span><button id="replace-apply" type="button" class="primary" disabled>Apply all changes</button></div></footer>
+    </div>
+  </dialog>
+  <script src="/replace-view.js"></script>
   <script src="/document-model.js"></script>
   <script src="/document-view.js"></script>
   <script src="/app.js"></script>

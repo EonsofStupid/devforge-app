@@ -61,6 +61,15 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
 
 ## What the IDE tools do
 
+- `ide_preview_workspace_replace` requests a separate-window review for a
+  literal find and replace. The assistant gets a request ID, not approval; the
+  user chooses to scan and then may apply. `ide_workspace_replace_status` takes
+  the request ID and reports compact progress, affected paths and outcome.
+  This flow has been exercised in an isolated VS Code host using an MCP client
+  and simulated surface decisions; actual Codex desktop/CLI use and the rendered
+  window still require verification. Status includes `termsChanged` if the
+  person changed the requested terms; it does not return those terms or file
+  contents to the assistant.
 - `ui_present_document` accepts a versioned `plan` or `adr` signal with a fresh
   UUID, title, Markdown content and optional workspace name. The separate review
   returns the same request ID and the decision, plus text only when edited. An

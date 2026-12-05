@@ -19,7 +19,7 @@ token or workspace trust is not a scoped grant.
 | Decide on a proposal | Present a proposed rule or memory, its scope and exact proposed text; allow edit, approve or reject | Return the approved text to the caller; an eventual destination adapter must independently enforce its write | `ui_review_instruction` supports text-only approval; it does not create a file, update an external memory, or grant future access |
 | Review a proposed plan | Present supplied Markdown with an outline, editing and a decision | Return the decision and changed text to the caller | `ui_review_plan` supports one workspace-scoped proposal; it does not save a file or authorize execution |
 | Present a document signal | Present a versioned plan or architecture decision proposal and return the correlated decision | Validate a bounded signal and delegate to the registered review surface | `ui_present_document` accepts one plan or ADR; clients must explicitly call it |
-| Review a sequence | Navigate multiple files or questions, with per-item decisions and an optional clearly labeled group decision | Revalidate and apply each approved operation, reporting partial failures | Proposed; no multi-file approval flow |
+| Review a sequence | Navigate multiple files or questions, with per-item decisions and an optional clearly labeled group decision | Revalidate and apply each approved operation, reporting partial failures | Literal replacement supports file-by-file review and group confirmation; individual-file approval and other review types remain proposed |
 | Authorize an action | Explain the requested IDE action and grant scope; allow once, scoped session, or deny where supported | Enforce the resulting grant at the operation boundary | Proposed UI and end-to-end enforcement; a capability advertisement or model suggestion is not authorization |
 | Verify and explain | Report what actually ran, what was saved, and what the user can do next | Query the real host; return bounded state and evidence | Compact statuses exist for selected operations; full verification and all host events remain incomplete |
 
@@ -70,6 +70,15 @@ revocation behavior and the actual grant screen must be verified before this is
 advertised as delivered.
 
 ## Predictable ownership and naming
+
+For the connected replacement work in progress, `packages/interaction/replace-review.ts`
+owns the project-bound review lifecycle, `apps/vscode-extension/src/workspace-replace.ts`
+owns the VS Code scanning and edit adapter, and `apps/standalone-ui/replace-view.js`
+owns the separate-window presentation. The standalone host translates authenticated
+surface actions into lifecycle decisions; the MCP bridge exposes requests and
+compact status, not a remote approval action. This separation is a candidate
+pattern, not yet a golden pattern: actual Codex client and visual verification,
+multi-window routing, and automatic reconnect remain outstanding.
 
 Use the existing repository structure and add a folder only when it owns real
 code or data. Prefer the smallest cohesive unit that a second host can use.

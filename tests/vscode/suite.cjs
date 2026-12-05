@@ -138,6 +138,27 @@ exports.run = async function run() {
     ]);
     assert.ok(standaloneUrl, 'The shortcut command requests the standalone window without an IDE input prompt');
   } finally { clearTimeout(standaloneCommandTimer); }
+  {
+    const mcpHeaders = { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' };
+    const callTool = async (id, name, args) => (await (await fetch(config.url, { method: 'POST', headers: mcpHeaders, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) })).json()).result.structuredContent;
+    const started = await callTool(70, 'ide_preview_workspace_replace', { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' });
+    assert.equal(started.status, 'requested', 'MCP requests the separate review');
+    const surface = new URL(standaloneUrl);
+    const headers = { Authorization: `Bearer ${new URLSearchParams(surface.hash.slice(1)).get('token')}`, 'Content-Type': 'application/json', Origin: surface.origin };
+    const local = async (path, body) => { const response = await fetch(`${surface.origin}/replace/${path}`, { method: 'POST', headers, body: JSON.stringify(body) }); assert.equal(response.status, 200); return response.json(); };
+    assert.equal((await callTool(71, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'requested');
+    const before = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'second.md')));
+    assert.match(before.getText(), /Updated/, 'MCP request does not edit');
+    const scan = await local('preview', { requestId: started.requestId, terms: { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' } });
+    assert.equal(scan.active.preview.matches, 1);
+    const file = await local('file', { requestId: started.requestId, index: 0 });
+    assert.match(file.file.after, /Reviewed/);
+    assert.equal((await callTool(72, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'reviewing');
+    const appliedReview = await local('apply', { requestId: started.requestId });
+    assert.equal(appliedReview.status, 'applied');
+    assert.match(before.getText(), /Reviewed/);
+    assert.equal((await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId })).status, 'applied');
+  }
   const standaloneResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ui_start_guidance', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
   const standaloneResult = (await standaloneResponse.json()).result.structuredContent;
   assert.equal(standaloneResult.status, 'accepted', 'MCP request starts the separate guidance runtime');

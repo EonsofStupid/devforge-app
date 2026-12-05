@@ -4,6 +4,10 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { GuidanceRuntime, type GuidanceAction, type GuidanceOutcome } from '../../../packages/interaction/guidance-runtime.js';
 import { ReviewTrace } from './review-trace.js';
+import { ReplaceReview, type ReplaceHost, type ReplaceTerms } from '../../../packages/interaction/replace-review.js';
+import { z } from 'zod';
+
+const termsSchema = z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000) }).strict();
 
 export type StandaloneDocument = { kind: 'document.review' | 'instruction.proposal' | 'plan.proposal' | 'adr.proposal'; schemaVersion: 1; requestId: string; uri: string; title: string; purpose: string; content: string; version: number; proposalType?: 'rule' | 'memory' | 'plan' | 'adr'; scope?: { kind: 'workspace'; name: string } };
 export type StandaloneDocumentOutcome = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
@@ -21,7 +25,20 @@ export class StandaloneGuidance {
   private windowRequested = false;
   private notice?: string;
   private documentReview?: DocumentReview;
-  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>, private readonly canStart: () => boolean = () => true, private readonly pickDocument?: () => Promise<{status: string}>) {}
+  private readonly replaceReview?: ReplaceReview;
+  constructor(private readonly assets: string, private readonly launch: (url: string) => Promise<void>, private readonly openSearch: (query: string, replacement?: string) => Promise<{status: 'shown'}>, private readonly canStart: () => boolean = () => true, private readonly pickDocument?: () => Promise<{status: string}>, replaceHost?: ReplaceHost) { if (replaceHost) this.replaceReview = new ReplaceReview(replaceHost); }
+
+  async requestReplace(terms: ReplaceTerms): Promise<Record<string, unknown>> {
+    if (!termsSchema.safeParse(terms).success) return { status: 'invalid' };
+    if (!this.canStart() || !this.replaceReview) return { status: 'unsupported' };
+    if (this.documentReview || this.runtime.snapshot().active) return { status: 'busy' };
+    const result = this.replaceReview.request(terms);
+    if (result.status !== 'requested') return result;
+    const opened = await this.open();
+    if (opened.status === 'error') { this.replaceReview.fail(); return { status: 'error', requestId: result.requestId }; }
+    return result;
+  }
+  replaceStatus(id: string): Record<string, unknown> { return this.replaceReview?.status(id) ?? { status: 'unsupported' }; }
 
   private remember(id: string, value: Record<string, unknown>): void {
     this.outcomes.set(id, value);
@@ -43,9 +60,9 @@ export class StandaloneGuidance {
     catch { this.windowRequested = false; return { status: 'error', reason: 'The DevForge window could not be opened.' }; }
   }
   async request(query: string, replacement?: string): Promise<Record<string, unknown>> {
-    if (this.documentReview) return { status: 'busy', reason: 'Finish the current document review first.' };
+    if (this.documentReview || this.replaceReview?.snapshot()) return { status: 'busy', reason: 'Finish the current review first.' };
     await this.start();
-    if (this.documentReview) return { status: 'busy', reason: 'Finish the current document review first.' };
+    if (this.documentReview || this.replaceReview?.snapshot()) return { status: 'busy', reason: 'Finish the current review first.' };
     const requestId = randomUUID();
     const value = this.runtime.request({ requestId, pattern: 'guided.find_replace', query, replacement });
     if (value.status !== 'accepted' && value.status !== 'queued') return value;
@@ -63,7 +80,7 @@ export class StandaloneGuidance {
     return { requestId, status: value.status };
   }
   async reviewDocument(document: StandaloneDocument, save: DocumentReview['save']): Promise<StandaloneDocumentOutcome> {
-    if (this.documentReview || this.runtime.snapshot().active) return { status: 'busy', message: 'Finish the current review or guide first.' };
+    if (this.documentReview || this.runtime.snapshot().active || this.replaceReview?.snapshot()) return { status: 'busy', message: 'Finish the current review or guide first.' };
     const outcome = new Promise<StandaloneDocumentOutcome>(resolve => {
       const timeout = setTimeout(() => {
         const pending = this.documentReview;
@@ -102,12 +119,28 @@ export class StandaloneGuidance {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'");
-    const staticFiles: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'], '/document-model.js': ['document-model.js', 'text/javascript; charset=utf-8'], '/document-view.js': ['document-view.js', 'text/javascript; charset=utf-8'] };
+    const staticFiles: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'], '/replace-view.js': ['replace-view.js', 'text/javascript; charset=utf-8'], '/document-model.js': ['document-model.js', 'text/javascript; charset=utf-8'], '/document-view.js': ['document-view.js', 'text/javascript; charset=utf-8'] };
     try {
       if (req.method === 'GET' && req.url && staticFiles[req.url]) {
         const [file, type] = staticFiles[req.url]; res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(path.join(this.assets, file))); return;
       }
       if (!this.authorized(req)) { res.writeHead(403).end(); return; }
+      if (req.method === 'GET' && req.url === '/replace') { this.json(res, 200, { active: this.replaceReview?.snapshot() ?? null }); return; }
+      if (req.method === 'POST' && req.url?.startsWith('/replace/')) {
+        if (!this.canStart() || !this.replaceReview) { this.json(res, 403, { message: 'A trusted project is required.' }); return; }
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req) { const part = Buffer.from(chunk); size += part.length; if (size > 16384) { res.writeHead(413).end(); return; } chunks.push(part); }
+        let body: unknown; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end(); return; }
+        try {
+          if (req.url === '/replace/request') { const parsed = termsSchema.parse(body); this.json(res, 200, await this.requestReplace(parsed)); return; }
+          const base = z.object({ requestId: z.string().uuid() });
+          if (req.url === '/replace/preview') { const data = base.extend({ terms: termsSchema }).strict().parse(body); this.json(res, 200, { active: await this.replaceReview.preview(data.requestId, data.terms) }); return; }
+          if (req.url === '/replace/file') { const data = base.extend({ index: z.number().int().min(0) }).strict().parse(body); this.json(res, 200, { file: this.replaceReview.file(data.requestId, data.index) }); return; }
+          if (req.url === '/replace/apply') { const data = base.strict().parse(body); this.json(res, 200, await this.replaceReview.apply(data.requestId)); return; }
+          if (req.url === '/replace/cancel') { const data = base.strict().parse(body); this.json(res, 200, this.replaceReview.cancel(data.requestId)); return; }
+          res.writeHead(404).end(); return;
+        } catch (error) { this.json(res, 409, { message: error instanceof Error ? error.message : 'Could not complete the review.' }); return; }
+      }
       if (req.method === 'GET' && req.url === '/state') { this.json(res, 200, { ...this.runtime.snapshot(), notice: this.notice }); return; }
       if (req.method === 'GET' && req.url === '/review-trace') { this.json(res, 200, { events: this.reviewTrace.snapshot() }); return; }
       if (req.method === 'GET' && req.url === '/document') {
@@ -116,7 +149,7 @@ export class StandaloneGuidance {
       }
       if (req.method === 'POST' && req.url === '/document/pick') {
         if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
-        if (this.documentReview || this.runtime.snapshot().active) { this.json(res, 409, { message: 'Finish the current review or guide first.' }); return; }
+        if (this.documentReview || this.runtime.snapshot().active || this.replaceReview?.snapshot()) { this.json(res, 409, { message: 'Finish the current review or guide first.' }); return; }
         if (!this.pickDocument) { this.json(res, 501, { message: 'Choosing a document is unavailable.' }); return; }
         try { this.json(res, 200, await this.pickDocument()); } catch { this.json(res, 500, { message: 'Could not open the document.' }); }
         return;
@@ -156,7 +189,7 @@ export class StandaloneGuidance {
       }
       if (req.method === 'POST' && req.url === '/start') {
         if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before starting a guide.' }); return; }
-        if (this.documentReview) { this.json(res, 409, { message: 'Finish the current document review first.' }); return; }
+        if (this.documentReview || this.replaceReview?.snapshot()) { this.json(res, 409, { message: 'Finish the current review first.' }); return; }
         let size = 0; const chunks: Buffer[] = [];
         for await (const chunk of req) { const data = Buffer.from(chunk); size += data.length; if (size > 16384) { this.json(res, 413, { message: 'The request is too large.' }); return; } chunks.push(data); }
         let data: unknown; try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { this.json(res, 400, { message: 'Invalid guide request.' }); return; }
@@ -172,6 +205,7 @@ export class StandaloneGuidance {
       }
       if (req.method === 'POST' && req.url === '/close') {
         this.windowRequested = false;
+        this.replaceReview?.close();
         if (this.documentReview && !this.documentReview.saving) this.finishDocument({ status: 'cancelled', message: 'Review window closed.' });
         while (this.runtime.snapshot().active) { const closed = this.runtime.abort(this.runtime.snapshot().active!.request.requestId); this.record('outcome' in closed ? closed.outcome : undefined); }
         this.json(res, 200, { status: 'closed' }); return;
@@ -196,5 +230,5 @@ export class StandaloneGuidance {
     } catch { if (!res.headersSent) res.writeHead(500).end(); else res.end(); }
   }
   private json(res: http.ServerResponse, status: number, data: object): void { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data)); }
-  dispose(): void { if (this.documentReview && !this.documentReview.saving) this.finishDocument({ status: 'cancelled', message: 'Review host closed.' }); this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; }
+  dispose(): void { this.replaceReview?.close(); if (this.documentReview && !this.documentReview.saving) this.finishDocument({ status: 'cancelled', message: 'Review host closed.' }); this.server?.closeAllConnections(); this.server?.close(); this.server = undefined; this.port = undefined; }
 }

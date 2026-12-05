@@ -29,6 +29,7 @@
     async save(body) { await request('/document/save', { method: 'POST', body: JSON.stringify(body) }); },
     async cancel(body) { await request('/document/cancel', { method: 'POST', body: JSON.stringify(body) }); }
   });
+  const replaceView = globalThis.DevForgeReplaceView.create(request);
   async function action(type, extra = {}) {
     if (!current || sending) return;
     sending = true; renderButtons();
@@ -87,8 +88,9 @@
     }
   }
   async function refresh() {
-    const [snapshot, documentState] = await Promise.all([request('/state'), request('/document')]);
+    const [snapshot, documentState, replaceState] = await Promise.all([request('/state'), request('/document'), request('/replace')]);
     render(snapshot);
+    replaceView.present(replaceState.active);
     if (documentState.active) {
       const shown = documentView.present(documentState.active);
       if (shown && documentAck !== documentState.active.requestId) {
@@ -123,7 +125,14 @@
     const query = els['find-input'].value;
     if (!query || query.length > 1000) { els['home-status'].textContent = 'Enter the text you want to find (up to 1,000 characters).'; els['find-input'].focus(); return; }
     const body = { query };
-    if (els['use-replacement'].checked) body.replacement = els['replace-input'].value;
+    if (els['use-replacement'].checked) {
+      sending = true; els.start.disabled = true;
+      void request('/replace/request', { method: 'POST', body: JSON.stringify({ query, replacement: els['replace-input'].value, scope: '' }) }).then(async result => {
+        if (result.status !== 'requested') throw new Error('Finish the current review or open a trusted local project.');
+        await refresh();
+      }).catch(error => { els['home-status'].textContent = error.message; }).finally(() => { sending = false; els.start.disabled = false; });
+      return;
+    }
     sending = true; els.start.disabled = true; els['home-status'].textContent = '';
     void request('/start', { method: 'POST', body: JSON.stringify(body) }).then(async () => {
       await refresh();

@@ -102,11 +102,20 @@ compare before and after, and explicitly confirm the group to apply it. Edits
 use VS Code's workspace edit and remain unsaved unless editor settings save them.
 Open native Find and Replace from the same view for VS Code's search features.
 
-The connected MCP tool `ide_preview_workspace_replace` asks for local consent,
-then opens this review. `ide_workspace_replace_status` accepts its preview ID.
-The assistant cannot approve or apply the change through these tools. The current
-review is a modal **inside the DevForge VS Code webview**, not the separate
-window. The existing separate window still offers its native-search guide.
+The connected MCP tool `ide_preview_workspace_replace` requests a review in the
+separate DevForge window. It returns a request ID before scanning; the person
+chooses **Preview changes**, then may confirm application. The assistant can
+query `ide_workspace_replace_status` with that request ID. Neither MCP tool
+authorizes a scan or applies changes. **DevForge: Find and Replace** opens the
+separate window for a local request; select the replacement option to use this
+review. The original embedded review also remains available.
+
+The review is bound to the trusted, single local project that was open when it
+was requested. Switching project cancels a pending review. The separate window
+uses a host-neutral review lifecycle and a VS Code implementation for scanning
+and editing. A connected client still needs the paired bridge started. Actual
+Codex desktop and CLI invocation, window rendering and reconnect-on-restart
+have not yet been verified for this workflow.
 
 Search is case-sensitive literal text only, and scans at most 500 files of up
 to 1 MB each, 10 million text characters total, and 10,000 matches. `.git`,

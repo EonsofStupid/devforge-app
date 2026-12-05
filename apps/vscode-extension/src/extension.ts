@@ -28,6 +28,7 @@ export class DevForgeHost implements vscode.Disposable {
   private pendingLearning?: InteractionId;
   private pendingGuides: { query: string; replacement?: string }[] = [];
   private readonly workspaceReplace = new WorkspaceReplace();
+  private readonly standaloneWorkspaceReplace = new WorkspaceReplace();
   private pendingReplace?: Awaited<ReturnType<WorkspaceReplace['create']>>;
   private replaceOutcome: Record<string, unknown> = { status: 'idle' };
   private readonly pairing: BridgePairing;
@@ -42,7 +43,14 @@ export class DevForgeHost implements vscode.Disposable {
       const child = spawn(browser, [`--app=${url}`, '--new-window', '--no-first-run'], { detached: true, stdio: 'ignore', windowsHide: false });
       await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.unref();
-    }, (query, replacement) => this.searchInWorkspace(query, replacement), () => vscode.workspace.isTrusted, () => this.pickStandaloneDocument());
+    }, (query, replacement) => this.searchInWorkspace(query, replacement), () => vscode.workspace.isTrusted, () => this.pickStandaloneDocument(), {
+      workspace: () => { const folders = vscode.workspace.workspaceFolders ?? []; return vscode.workspace.isTrusted && folders.length === 1 && folders[0].uri.scheme === 'file' ? folders[0].uri.toString() : undefined; },
+      workspaceLabel: () => vscode.workspace.workspaceFolders?.[0]?.name ?? 'Open project',
+      preview: terms => this.standaloneWorkspaceReplace.create(terms.query, terms.replacement, terms.scope),
+      file: (id, index) => this.standaloneWorkspaceReplace.file(id, index),
+      apply: id => this.standaloneWorkspaceReplace.apply(id),
+      cancel: id => this.standaloneWorkspaceReplace.cancel(id)
+    });
   }
 
   async startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>> {
@@ -203,11 +211,9 @@ export class DevForgeHost implements vscode.Disposable {
     if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
     return this.replaceOutcome;
   }
-  workspaceReplaceStatus(id: string): Record<string, unknown> { return this.replaceOutcome.previewId === id ? this.replaceOutcome : { status: 'not_found', previewId: id }; }
+  workspaceReplaceStatus(id: string): Record<string, unknown> { return this.standalone.replaceStatus(id); }
   async requestWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
-    const answer = await vscode.window.showInformationMessage('An assistant wants to scan the open project for a replacement preview. No files will be changed.', { modal: true, detail: `Find: ${query.slice(0, 100)}\nScope: ${scope || 'Entire project'}` }, 'Preview');
-    if (answer !== 'Preview') return { status: 'declined' };
-    return this.previewWorkspaceReplace(query, replacement, scope);
+    return this.standalone.requestReplace({ query, replacement, scope });
   }
 
   async openExperience(): Promise<void> {
@@ -384,7 +390,11 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       if (!target) { await host.openExperience(); return; }
       await host.reviewDocument(target.toString());
     }),
-    vscode.commands.registerCommand('devforge.search', () => host.openExperience()),
+    vscode.commands.registerCommand('devforge.search', async () => {
+      if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
+      const outcome = await host.standalone.open();
+      if (outcome.status === 'error') void vscode.window.showWarningMessage('Could not open the DevForge window. Microsoft Edge or Google Chrome is required.');
+    }),
     vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, decision record, rule and memory reviews again in this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
