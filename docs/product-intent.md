@@ -39,6 +39,15 @@ host commands or pretend that a person approved an action.
 | Multi-item review | Browse files or questions one at a time, preserve state and make individual or clearly labeled group decisions | Proposed; not implemented in the VS Code extension |
 | In-chat review | Read and edit a draft inside a supported chat host and communicate the user's decision | Experimental MCP Apps example accepts supplied draft text; actual ChatGPT/Codex host rendering, workspace integration and saving are unverified |
 
+The first complete workflow is guided workspace search and replacement. Its
+agreed target includes a dry run by default, file-grouped review and alternate
+views, re-preview after changes, explicit approval, state-safe apply and
+verification. It should work in any open project, enhance familiar native Find
+and Replace, and teach concisely during actual work. Optional deeper help and
+input should stay connected to the active assistant session where a supported
+adapter can prove delivery. See the [detailed pattern](golden-interaction-patterns.md#4-guided-native-action-search-and-replace).
+The existing search guide does not yet implement this full workflow.
+
 The [golden interaction patterns](golden-interaction-patterns.md) document
 concrete examples, request shapes and expected outcomes. Add patterns alongside
 real usage and tests rather than scattering one-off modals through adapters.

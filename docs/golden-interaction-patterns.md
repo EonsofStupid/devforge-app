@@ -85,11 +85,54 @@ view so the person can inspect matches and decide what to do next.
 {"name":"ide_guide_find_replace","arguments":{"query":"oldName","replacement":"newName"}}
 ```
 
-**Expected interaction:** Identify scope and terms, show the actual IDE
-operation, explain the next user choice, and distinguish opening search from
-search completion and replacement. Future guided steps may highlight
-host-owned surfaces, but must use supported APIs, not simulated keystrokes or
-claims that an unseen action ran.
+**Agreed target:** The developer can describe the desired change naturally.
+The assistant requests a bounded operation; DevForge uses its own reusable,
+tested workflow and the editor's capabilities rather than asking the model to
+write or repair a one-off replacement script. Start with the loaded project as
+the default scope and allow the person to narrow it to folders or files. This
+must work for arbitrary opened projects, not just the DevForge repository.
+Show the actual scope, exclusions and search options so results are interpretable.
+
+Run a non-mutating dry run by default. Present matches grouped by project-relative
+path, with understandable before/after views, counts and color coding; preserve
+text labels and accessible alternatives to color. Provide convenient views for
+individual matches, files and a clearly described group decision. The AI can
+inspect a compact, bounded result and identify issues. If the person or assistant
+changes terms or scope, run a fresh preview and show what changed before any
+approval. Explain incomplete searches, inaccessible files, dirty documents,
+limits, and provider failures rather than presenting them as complete.
+
+An approved apply must target exactly the reviewed scope and content, recheck
+source state, and report conflicts or partial failures without silently
+overwriting concurrent changes. Follow it with an actual verification pass and
+report the results. Show available undo or recovery honestly. Literal text
+replacement is not semantic rename, and an empty diagnostic list does not prove
+that code compiles or that tests passed.
+
+The familiar VS Code Find and Replace experience, including Ctrl+Shift+H, is an
+important native entry point and tool to enhance where supported. DevForge's
+separate UI should complement the native experience and make its operation
+clearer. Do not claim that the extension can alter native workbench controls or
+capture all of their state unless a supported host integration proves it.
+
+Teaching happens while the real work progresses: use concise, natural language
+to explain what is happening and why it helps, without mandatory hand-holding.
+Offer contextual tooltips, foreground explanations and optional deeper learning
+or a sidebar conversation when the person wants it. A visual input may provide
+feedback to the **existing active assistant session** through a supported,
+explicitly connected client adapter. Preserve session identity and report an
+unavailable connection; do not silently create a new chat or imply the assistant
+received input when delivery is unverified.
+
+Internal developer tools should capture redacted, correlated execution traces,
+coverage and failures alongside real measured time and token data when available.
+Compare equivalent real-world tasks and validate correctness before claiming
+efficiency or ROTI improvements. Compact responses are a design goal, not proof
+of token savings.
+
+These are product requirements, not descriptions of the current implementation.
+The IDE operation, UI, approval, verification, feedback and trace need real
+end-to-end tests before the full workflow can be called delivered.
 
 **Present:** `ide_guide_find_replace` requests a foreground guide containing
 the supplied terms, returning `{"status":"requested"}`. The developer can
