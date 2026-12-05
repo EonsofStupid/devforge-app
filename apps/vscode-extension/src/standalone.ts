@@ -3,16 +3,18 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { GuidanceRuntime, type GuidanceAction, type GuidanceOutcome } from '../../../packages/interaction/guidance-runtime.js';
+import { ReviewTrace } from './review-trace.js';
 
-export type StandaloneDocument = { kind: 'document.review' | 'instruction.proposal' | 'plan.proposal'; schemaVersion: 1; requestId: string; uri: string; title: string; purpose: string; content: string; version: number; proposalType?: 'rule' | 'memory' | 'plan'; scope?: { kind: 'workspace'; name: string } };
+export type StandaloneDocument = { kind: 'document.review' | 'instruction.proposal' | 'plan.proposal' | 'adr.proposal'; schemaVersion: 1; requestId: string; uri: string; title: string; purpose: string; content: string; version: number; proposalType?: 'rule' | 'memory' | 'plan' | 'adr'; scope?: { kind: 'workspace'; name: string } };
 export type StandaloneDocumentOutcome = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
-type DocumentReview = { document: StandaloneDocument; save: (content: string, version: number, suppressFuture?: boolean) => Promise<StandaloneDocumentOutcome>; resolve: (outcome: StandaloneDocumentOutcome) => void; timeout: ReturnType<typeof setTimeout>; saving: boolean };
+type DocumentReview = { document: StandaloneDocument; save: (content: string, version: number, suppressFuture?: boolean) => Promise<StandaloneDocumentOutcome>; resolve: (outcome: StandaloneDocumentOutcome) => void; timeout: ReturnType<typeof setTimeout>; saving: boolean; startedAt: number; presented: boolean };
 
 /** A separately rendered local surface. The host owns this transport and its native actions. */
 export class StandaloneGuidance {
   private readonly runtime = new GuidanceRuntime(['ui.guided_find_replace', 'ide.find_in_files']);
   private readonly secret = randomBytes(32).toString('hex');
   private readonly outcomes = new Map<string, Record<string, unknown>>();
+  private readonly reviewTrace = new ReviewTrace();
   private server?: http.Server;
   private port?: number;
   private starting?: Promise<void>;
@@ -31,6 +33,7 @@ export class StandaloneGuidance {
     if (session?.request.requestId === requestId) return { requestId, status: 'active', step: session.step, phase: session.phase };
     return this.outcomes.get(requestId) ?? { requestId, status: 'unknown' };
   }
+  hasReviewRequest(requestId: string): boolean { return this.reviewTrace.has(requestId); }
   /** Open the separate surface without requiring an IDE-hosted prompt. */
   async open(): Promise<Record<string, unknown>> {
     await this.start();
@@ -66,7 +69,9 @@ export class StandaloneGuidance {
         const pending = this.documentReview;
         if (pending?.document.requestId === document.requestId && !pending.saving) this.finishDocument({ status: 'cancelled', message: 'Review timed out.' });
       }, 600000);
-      this.documentReview = { document: { ...document }, save, resolve, timeout, saving: false };
+      const startedAt = Date.now();
+      this.documentReview = { document: { ...document }, save, resolve, timeout, saving: false, startedAt, presented: false };
+      this.reviewTrace.add(document.requestId, document.kind, 'requested', startedAt);
     });
     const opened = await this.open();
     if (opened.status === 'error') this.finishDocument({ status: 'error', message: 'The DevForge window could not be opened.' });
@@ -74,6 +79,7 @@ export class StandaloneGuidance {
   }
   private finishDocument(outcome: StandaloneDocumentOutcome): void {
     const pending = this.documentReview; if (!pending) return;
+    this.reviewTrace.add(pending.document.requestId, pending.document.kind, outcome.status, pending.startedAt);
     this.documentReview = undefined; clearTimeout(pending.timeout); pending.resolve(outcome);
   }
   private async start(): Promise<void> {
@@ -103,6 +109,7 @@ export class StandaloneGuidance {
       }
       if (!this.authorized(req)) { res.writeHead(403).end(); return; }
       if (req.method === 'GET' && req.url === '/state') { this.json(res, 200, { ...this.runtime.snapshot(), notice: this.notice }); return; }
+      if (req.method === 'GET' && req.url === '/review-trace') { this.json(res, 200, { events: this.reviewTrace.snapshot() }); return; }
       if (req.method === 'GET' && req.url === '/document') {
         if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
         this.json(res, 200, { active: this.documentReview?.document ?? null }); return;
@@ -113,6 +120,15 @@ export class StandaloneGuidance {
         if (!this.pickDocument) { this.json(res, 501, { message: 'Choosing a document is unavailable.' }); return; }
         try { this.json(res, 200, await this.pickDocument()); } catch { this.json(res, 500, { message: 'Could not open the document.' }); }
         return;
+      }
+      if (req.method === 'POST' && req.url === '/document/presented') {
+        let size = 0; const chunks: Buffer[] = [];
+        for await (const chunk of req) { const part = Buffer.from(chunk); size += part.length; if (size > 1024) { this.json(res, 413, { message: 'Request too large.' }); return; } chunks.push(part); }
+        let data: unknown; try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { this.json(res, 400, { message: 'Invalid request.' }); return; }
+        const pending = this.documentReview;
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).length !== 1 || !pending || (data as Record<string, unknown>).requestId !== pending.document.requestId) { this.json(res, 409, { message: 'Review is not active.' }); return; }
+        if (!pending.presented) { pending.presented = true; this.reviewTrace.add(pending.document.requestId, pending.document.kind, 'presented', pending.startedAt); }
+        this.json(res, 200, { status: 'presented' }); return;
       }
       if (req.method === 'POST' && (req.url === '/document/save' || req.url === '/document/cancel')) {
         if (!this.canStart()) { this.json(res, 403, { message: 'Trust the workspace before reviewing a document.' }); return; }
@@ -134,7 +150,7 @@ export class StandaloneGuidance {
           const result = await pending.save(values.content, pending.document.version, values.suppressFuture === true);
           if (result.status !== 'saved' && result.status !== 'approved') { this.json(res, 409, { status: 'error', message: result.message ?? 'The review could not be completed.' }); return; }
           this.finishDocument(result); this.json(res, 200, result);
-        } catch (error) { this.json(res, 409, { status: 'error', message: error instanceof Error ? error.message : 'The document could not be saved.' }); }
+        } catch (error) { this.reviewTrace.add(pending.document.requestId, pending.document.kind, 'error', pending.startedAt); this.json(res, 409, { status: 'error', message: error instanceof Error ? error.message : 'The document could not be saved.' }); }
         finally { pending.saving = false; }
         return;
       }

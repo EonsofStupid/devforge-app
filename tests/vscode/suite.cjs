@@ -209,6 +209,24 @@ exports.run = async function run() {
     const planSave = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: plan.requestId, content: '# Revised plan', version: plan.version }) });
     assert.equal(planSave.status, 200);
     assert.deepEqual((await (await planCall).json()).result.structuredContent, { status: 'approved', changed: true, content: '# Revised plan' });
+    const signalId = '0d1d3780-489e-4a09-89ae-a75c26a63d73';
+    const adrCall = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'ui_present_document', arguments: { signal: { schemaVersion: 1, requestId: signalId, kind: 'adr', title: 'Decision', content: '# Private decision text\n\n## Context\nExample.' } } } }) });
+    let adr;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await (await fetch(`${standalone.origin}/document`, { headers: localHeaders })).json();
+      if (state.active?.kind === 'adr.proposal') { adr = state.active; break; }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.equal(adr.proposalType, 'adr');
+    assert.equal(adr.requestId, signalId);
+    assert.equal((await fetch(`${standalone.origin}/document/presented`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: adr.requestId }) })).status, 200);
+    assert.equal((await fetch(`${standalone.origin}/document/cancel`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: adr.requestId }) })).status, 200);
+    assert.deepEqual((await (await adrCall).json()).result.structuredContent, { status: 'rejected', requestId: signalId });
+    const repeated = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'ui_present_document', arguments: { signal: { schemaVersion: 1, requestId: signalId, kind: 'adr', title: 'Decision', content: '# Repeat' } } } }) });
+    assert.equal((await repeated.json()).result.structuredContent.status, 'conflict', 'Recent duplicate signals do not reopen a review');
+    const trace = await (await fetch(`${standalone.origin}/review-trace`, { headers: localHeaders })).json();
+    assert.deepEqual(trace.events.filter(event => event.requestId === adr.requestId).map(event => event.phase), ['requested', 'presented', 'rejected']);
+    assert.ok(!JSON.stringify(trace).includes('Private decision text'), 'Trace excludes document contents');
   assert.equal(await fs.readFile(document.uri.fsPath, 'utf8'), fileBeforeProposal, 'Approving text does not write files');
   const rejectedCall = submitProposal(13, 'memory');
   const rejected = await nextProposal();

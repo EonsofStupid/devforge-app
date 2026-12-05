@@ -3,12 +3,20 @@
   'use strict';
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
   const byId = id => document.getElementById(id);
-  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration'].map(id => [id, byId(id)]));
+  const els = Object.fromEntries(['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace'].map(id => [id, byId(id)]));
   const metrics = { started: 0, opened: 0, finished: 0, requestId: undefined, startedAt: 0, openedIds: new Set() };
-  els['dev-toggle'].addEventListener('click', () => { const open = els['dev-panel'].hidden; els['dev-panel'].hidden = !open; els['dev-toggle'].setAttribute('aria-expanded', String(open)); });
+  let developerEnabled = false;
+  function toggleDeveloper() {
+    developerEnabled = !developerEnabled;
+    els['dev-panel'].hidden = !developerEnabled; els['document-debug'].hidden = !developerEnabled;
+    els['dev-toggle'].setAttribute('aria-expanded', String(developerEnabled)); els['document-dev-toggle'].setAttribute('aria-expanded', String(developerEnabled));
+    if (developerEnabled) void refresh().catch(() => {});
+  }
+  els['dev-toggle'].addEventListener('click', toggleDeveloper); els['document-dev-toggle'].addEventListener('click', toggleDeveloper);
   let current;
   let sending = false;
   let presentAck;
+  let documentAck;
 
   async function request(path, options = {}) {
     if (!token) throw new Error('This guide is missing its local connection token. Open it again from DevForge.');
@@ -81,8 +89,25 @@
   async function refresh() {
     const [snapshot, documentState] = await Promise.all([request('/state'), request('/document')]);
     render(snapshot);
-    if (documentState.active) documentView.present(documentState.active);
+    if (documentState.active) {
+      const shown = documentView.present(documentState.active);
+      if (shown && documentAck !== documentState.active.requestId) {
+        const id = documentState.active.requestId; documentAck = id;
+        void request('/document/presented', { method: 'POST', body: JSON.stringify({ requestId: id }) }).catch(() => { if (documentAck === id) documentAck = undefined; });
+      }
+    }
     else if (documentView.isOpen()) documentView.missing();
+    if (developerEnabled) {
+      const trace = await request('/review-trace');
+      for (const target of [els['dev-trace'], els['document-trace']]) {
+        target.replaceChildren();
+        for (const event of (Array.isArray(trace.events) ? trace.events.slice(-20) : [])) {
+          const item = document.createElement('li');
+          item.textContent = `${event.kind} · ${event.phase} · ${event.elapsedMs} ms · ${event.requestId}`;
+          target.append(item);
+        }
+      }
+    }
   }
   els['choose-document'].addEventListener('click', () => {
     if (sending) return;

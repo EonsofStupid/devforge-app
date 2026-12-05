@@ -82,14 +82,15 @@ export class DevForgeHost implements vscode.Disposable {
   }
 
   /** An explicit review of proposed instruction text; it never writes a file. */
-  async reviewInstruction(kind: 'rule' | 'memory' | 'plan', title: string, content: string, workspace?: string): Promise<ReviewResult> {
+  async reviewInstruction(kind: 'rule' | 'memory' | 'plan' | 'adr', title: string, content: string, workspace?: string, correlationId?: string): Promise<ReviewResult> {
+    if (correlationId && this.standalone.hasReviewRequest(correlationId)) return { status: 'conflict', message: 'This request ID was already used. Send a new ID for a new review.' };
     if (this.current || this.pending || this.openingReview) return { status: 'busy', message: 'Another document review is open.' };
     const folder = this.workspaceFolder(workspace);
     const preferenceKey = `devforge.review.suppress.${kind}.${folder.uri.toString()}`;
     if (this.context.workspaceState.get(preferenceKey) === true) return { status: 'not_presented', message: `Review of ${kind} proposals is hidden in this workspace. This is not approval.` };
     this.openingReview = true;
     try {
-      const proposal: StandaloneDocument = { kind: kind === 'plan' ? 'plan.proposal' : 'instruction.proposal', schemaVersion: 1, requestId: randomUUID(), uri: folder.uri.toString(), title, purpose: `Review this proposed workspace ${kind}.`, content, version: 0, proposalType: kind, scope: { kind: 'workspace', name: folder.name } };
+      const proposal: StandaloneDocument = { kind: kind === 'plan' ? 'plan.proposal' : kind === 'adr' ? 'adr.proposal' : 'instruction.proposal', schemaVersion: 1, requestId: correlationId ?? randomUUID(), uri: folder.uri.toString(), title, purpose: `Review this proposed workspace ${kind === 'adr' ? 'decision record' : kind}.`, content, version: 0, proposalType: kind, scope: { kind: 'workspace', name: folder.name } };
       return await this.standalone.reviewDocument(proposal, async (edited, version, suppressFuture) => {
         if (!vscode.workspace.isTrusted || version !== 0 || edited.length > 20000) throw new Error('This proposal is no longer available or is too large.');
         if (suppressFuture) await this.context.workspaceState.update(preferenceKey, true);
@@ -351,7 +352,7 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       await host.reviewDocument(target.toString());
     }),
     vscode.commands.registerCommand('devforge.search', () => host.openExperience()),
-    vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, rule and memory reviews again in this workspace.'); }),
+    vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, decision record, rule and memory reviews again in this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
       const outcome = await host.standalone.open();

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('standalone guide reports presentation and follows host state through a user-controlled search', async () => {
-  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration'];
+  const ids = ['waiting','guide','query','replacement','replacement-row','step-title','step-description','section-label','callout','status','queue','cancel','back','next','progress-1','progress-2','progress-3','start-form','find-input','replace-input','replace-input-row','use-replacement','home-status','start','choose-document','dev-toggle','dev-panel','dev-started','dev-opened','dev-finished','dev-duration','dev-trace','document-dev-toggle','document-debug','document-trace'];
   const elements = Object.fromEntries(ids.map(id => [id, { textContent: '', value: '', hidden: false, disabled: false, classList: { toggle() {} }, setAttribute() {}, addEventListener(type, listener) { this[type] = listener; }, querySelector() { return { textContent: '' }; } }]));
   const callbacks = {};
   const requestId = 'e3b0c442-98fc-4c14-9afb-f4c8996fb924';
@@ -114,6 +114,10 @@ test('proposal review shows scope and returns edited text only on approval', asy
   assert.match(elements['document-proposal-notice'].textContent, /does not create a file or authorize execution/);
   elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(rejected.requestId, 'p3');
+  view.present({ ...proposal, kind: 'adr.proposal', proposalType: 'adr', requestId: 'p4' });
+  assert.equal(elements['document-path'].textContent, 'Decision record · Workspace: Demo workspace');
+  elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(rejected.requestId, 'p4');
   view.present({ requestId: 'doc', title: 'Plan', uri: 'file:///plan.md', content: '# Plan', version: 2 });
   assert.equal(elements['document-proposal-notice'].hidden, true);
   assert.equal(elements['document-save'].textContent, 'Save changes ↗');

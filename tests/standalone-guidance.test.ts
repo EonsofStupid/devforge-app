@@ -11,6 +11,7 @@ test('standalone window starts without a query and its own input requests a guid
     assert.equal((await surface.open()).status, 'already_open');
     const target = new URL(url); const token = new URLSearchParams(target.hash.slice(1)).get('token');
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: target.origin };
+    assert.equal((await fetch(`${target.origin}/review-trace`)).status, 403);
     assert.equal((await fetch(`${target.origin}/start`, { method: 'POST', body: '{}' })).status, 403);
     assert.equal((await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: ' ', command: 'arbitrary' }) })).status, 400);
     const response = await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: 'alpha', replacement: 'beta' }) });
@@ -49,11 +50,18 @@ test('an active document review cannot be replaced by another experience and can
     assert.equal((await surface.request('search')).status, 'busy');
     const target = new URL(url); const token = new URLSearchParams(target.hash.slice(1)).get('token');
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: target.origin };
+    const acknowledged = await fetch(`${target.origin}/document/presented`, { method: 'POST', headers, body: JSON.stringify({ requestId }) });
+    assert.equal(acknowledged.status, 200);
+    assert.equal((await fetch(`${target.origin}/document/presented`, { method: 'POST', headers, body: JSON.stringify({ requestId }) })).status, 200);
     const denied = await fetch(`${target.origin}/start`, { method: 'POST', headers, body: JSON.stringify({ query: 'other' }) });
     assert.equal(denied.status, 409);
     const cancel = await fetch(`${target.origin}/document/cancel`, { method: 'POST', headers, body: JSON.stringify({ requestId }) });
     assert.equal(cancel.status, 200);
     assert.equal((await review).status, 'cancelled');
+    const trace = await (await fetch(`${target.origin}/review-trace`, { headers })).json() as { events: { phase: string; requestId: string }[] };
+    assert.deepEqual(trace.events.map(event => event.phase), ['requested', 'presented', 'cancelled']);
+    assert.ok(trace.events.every(event => event.requestId === requestId));
+    assert.ok(!JSON.stringify(trace).includes('file:///plan.md') && !JSON.stringify(trace).includes('# Plan'));
   } finally { surface.dispose(); }
 });
 

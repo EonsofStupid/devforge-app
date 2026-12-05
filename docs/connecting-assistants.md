@@ -61,6 +61,12 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
 
 ## What the IDE tools do
 
+- `ui_present_document` accepts a versioned `plan` or `adr` signal with a fresh
+  UUID, title, Markdown content and optional workspace name. The separate review
+  returns the same request ID and the decision, plus text only when edited. An
+  assistant must explicitly invoke it; installing the VSIX alone does not
+  intercept plans in other clients. The user may opt out of future reviews of
+  that type in the workspace, producing `not_presented`, not approval.
 - `ui_review_plan` sends a proposed plan as bounded Markdown to the separate
   DevForge window and waits for the person's approval or rejection. It returns
   edited text only when changed; approval neither writes a file nor authorizes
@@ -76,6 +82,12 @@ The review result is compact and reports save or cancellation and whether the
 document changed; it does not return the edited document. Saving rechecks the
 source version and content, but does not lock out simultaneous external writes.
 Ask the client to read the file afterward when it needs the revised content.
+
+The separate window's **Developer trace** toggle shows the bounded in-memory
+review lifecycle: requested, renderer-acknowledged presented, and final outcome
+or error, with request ID and elapsed time. It does not record document text,
+paths, tokens, model cost or arbitrary assistant activity. The trace is not
+persisted and the 200-event bound means duplicate-ID detection is not durable.
 
 ## Agent plugin and bridge status
 

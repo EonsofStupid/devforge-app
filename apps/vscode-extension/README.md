@@ -74,6 +74,14 @@ The developer can navigate headings, edit, approve or reject it. Approval return
 edited text only when changed; it neither saves a file nor authorizes execution.
 The plan preference is workspace-scoped and is reset by the same command.
 
+`ui_present_document` accepts a versioned, correlated `plan` or `adr` signal
+and opens the same local review component. The client must explicitly call it;
+DevForge cannot infer every action in an external chat. A recent duplicate ID is
+rejected within the bounded in-memory trace window; this is not durable replay
+protection. Review traces record request ID, kind, phase and timing in local
+process memory only. They exclude document text and paths, and can be inspected
+using the developer toggle in the window. No model tokens or costs are measured.
+
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
 against simultaneous external changes. The VSIX contains its Svelte UI and

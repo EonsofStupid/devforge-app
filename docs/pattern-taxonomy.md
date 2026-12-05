@@ -18,6 +18,7 @@ token or workspace trust is not a scoped grant.
 | Review a document | Bring an existing plan or ADR forward for reading, section navigation, editing and save/cancel | Resolve a workspace file, check its state, save through the editor | `ui_review_workspace_document` reviews one existing workspace file |
 | Decide on a proposal | Present a proposed rule or memory, its scope and exact proposed text; allow edit, approve or reject | Return the approved text to the caller; an eventual destination adapter must independently enforce its write | `ui_review_instruction` supports text-only approval; it does not create a file, update an external memory, or grant future access |
 | Review a proposed plan | Present supplied Markdown with an outline, editing and a decision | Return the decision and changed text to the caller | `ui_review_plan` supports one workspace-scoped proposal; it does not save a file or authorize execution |
+| Present a document signal | Present a versioned plan or architecture decision proposal and return the correlated decision | Validate a bounded signal and delegate to the registered review surface | `ui_present_document` accepts one plan or ADR; clients must explicitly call it |
 | Review a sequence | Navigate multiple files or questions, with per-item decisions and an optional clearly labeled group decision | Revalidate and apply each approved operation, reporting partial failures | Proposed; no multi-file approval flow |
 | Authorize an action | Explain the requested IDE action and grant scope; allow once, scoped session, or deny where supported | Enforce the resulting grant at the operation boundary | Proposed UI and end-to-end enforcement; a capability advertisement or model suggestion is not authorization |
 | Verify and explain | Report what actually ran, what was saved, and what the user can do next | Query the real host; return bounded state and evidence | Compact statuses exist for selected operations; full verification and all host events remain incomplete |
@@ -110,6 +111,8 @@ actual ownership or reuse problem rather than creating empty future folders.
 | `apps/vscode-extension/src/relay-install.cjs` and `relay-launcher.cjs` | Stable relay entry point and content-addressed runtime selection across compatible updates |
 | `apps/vscode-extension/src/stdio-proxy.cjs` | Local stdio-to-HTTP transport; no IDE operations or permission decisions |
 | `apps/vscode-extension/src/standalone.ts` | Local separate-window transport and review/guidance lifecycle |
+| `packages/interaction/document-signal.ts` | Versioned, IDE-neutral plan and decision-record signal schema |
+| `apps/vscode-extension/src/review-trace.ts` | Bounded in-memory review lifecycle events, without document content or paths |
 | `apps/standalone-ui/document-view.js` | Presentation and user choices for a single review |
 | `tests/vscode-stdio.test.ts` | Real MCP relay and restart behavior, including malformed discovery |
 | `tests/vscode/suite.cjs` | Packaged extension behavior inside a VS Code extension host |

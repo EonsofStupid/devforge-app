@@ -29,6 +29,8 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
       try {
         await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } }));
         const tools = (await client.listTools()).tools;
+        assert.ok(tools.some(tool => tool.name === 'ui_present_document'));
+        assert.ok(tools.some(tool => tool.name === 'ui_review_adr'));
         assert.ok(tools.some(tool => tool.name === 'ide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_guide_find_replace'));
         assert.ok(tools.some(tool => tool.name === 'ide_review_workspace_file'));
