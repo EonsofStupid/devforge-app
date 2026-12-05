@@ -8,6 +8,7 @@
     const editor = get('editor'), status = get('status'), warning = get('warning'), close = get('close');
     const read = get('read'), edit = get('edit'), saveButton = get('save'), cancelButton = get('cancel');
     const proposalNotice = get('proposal-notice'), help = get('help'), footerHelp = get('footer-help');
+    const preferenceRow = get('preference-row'), suppressFuture = get('suppress-future');
     let active, original = '', mode = 'read', busy = false, confirming = false, timer;
 
     function setMode(next) {
@@ -47,7 +48,7 @@
     async function saveDocument() {
       if (!active || busy) return;
       setBusy(true); status.textContent = '';
-      try { await save({ requestId: active.requestId, content: editor.value, version: active.version }); original = editor.value; active = undefined; dialog.close(); }
+      try { const request = { requestId: active.requestId, content: editor.value, version: active.version }; if (isProposal()) request.suppressFuture = suppressFuture.checked; await save(request); original = editor.value; active = undefined; dialog.close(); }
       catch (error) { status.textContent = error instanceof Error ? error.message : 'Could not save the document. Your edits are still here.'; }
       finally { setBusy(false); }
     }
@@ -76,6 +77,7 @@
         purpose.textContent = typeof value.purpose === 'string' && value.purpose ? value.purpose : 'Read, edit, and save when you are ready.';
         filePath.textContent = isProposal() ? `${value.proposalType === 'rule' ? 'Rule' : 'Memory'} · Workspace: ${value.scope.name}` : (typeof value.uri === 'string' ? value.uri : '');
         proposalNotice.hidden = !isProposal();
+        preferenceRow.hidden = !isProposal(); suppressFuture.checked = false;
         footerHelp.textContent = isProposal() ? 'Review the text before deciding.' : 'Changes are checked before saving.';
         help.textContent = isProposal() ? 'Take your time. Edit the text before you approve or reject it.' : 'Take your time. Your edits stay here until you save.';
         close.setAttribute('aria-label', isProposal() ? 'Reject proposed instruction' : 'Close document review');

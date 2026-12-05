@@ -177,9 +177,13 @@ exports.run = async function run() {
   const proposalCall = submitProposal(12, 'rule');
   const proposal = await nextProposal();
   assert.equal(proposal.scope.kind, 'workspace');
-  const approvedResponse = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: proposal.requestId, content: 'Edited proposal', version: proposal.version }) });
+    const approvedResponse = await fetch(`${standalone.origin}/document/save`, { method: 'POST', headers: localHeaders, body: JSON.stringify({ requestId: proposal.requestId, content: 'Edited proposal', version: proposal.version, suppressFuture: true }) });
   assert.equal(approvedResponse.status, 200);
   assert.deepEqual((await (await proposalCall).json()).result.structuredContent, { status: 'approved', changed: true, content: 'Edited proposal' });
+    const suppressed = (await (await submitProposal(30, 'rule')).json()).result.structuredContent;
+    assert.equal(suppressed.status, 'not_presented');
+    assert.match(suppressed.message, /not approval/);
+    await api.resetReviewPreferences();
   assert.equal(await fs.readFile(document.uri.fsPath, 'utf8'), fileBeforeProposal, 'Approving text does not write files');
   const rejectedCall = submitProposal(13, 'memory');
   const rejected = await nextProposal();

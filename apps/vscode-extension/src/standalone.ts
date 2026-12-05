@@ -6,7 +6,7 @@ import { GuidanceRuntime, type GuidanceAction, type GuidanceOutcome } from '../.
 
 export type StandaloneDocument = { kind: 'document.review' | 'instruction.proposal'; schemaVersion: 1; requestId: string; uri: string; title: string; purpose: string; content: string; version: number; proposalType?: 'rule' | 'memory'; scope?: { kind: 'workspace'; name: string } };
 export type StandaloneDocumentOutcome = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
-type DocumentReview = { document: StandaloneDocument; save: (content: string, version: number) => Promise<StandaloneDocumentOutcome>; resolve: (outcome: StandaloneDocumentOutcome) => void; timeout: ReturnType<typeof setTimeout>; saving: boolean };
+type DocumentReview = { document: StandaloneDocument; save: (content: string, version: number, suppressFuture?: boolean) => Promise<StandaloneDocumentOutcome>; resolve: (outcome: StandaloneDocumentOutcome) => void; timeout: ReturnType<typeof setTimeout>; saving: boolean };
 
 /** A separately rendered local surface. The host owns this transport and its native actions. */
 export class StandaloneGuidance {
@@ -128,10 +128,10 @@ export class StandaloneGuidance {
           const status = pending.document.kind === 'instruction.proposal' ? 'rejected' : 'cancelled';
           this.finishDocument({ status }); this.json(res, 200, { status }); return;
         }
-        if (Object.keys(values).some(key => !['requestId', 'content', 'version'].includes(key)) || typeof values.content !== 'string' || values.content.length > 1000000 || values.version !== pending.document.version) { this.json(res, 409, { message: 'The review is no longer current or the document is too large.' }); return; }
+        if (Object.keys(values).some(key => !['requestId', 'content', 'version', 'suppressFuture'].includes(key)) || typeof values.content !== 'string' || values.content.length > 1000000 || values.version !== pending.document.version || (values.suppressFuture !== undefined && (pending.document.kind !== 'instruction.proposal' || typeof values.suppressFuture !== 'boolean'))) { this.json(res, 409, { message: 'The review is no longer current or the document is too large.' }); return; }
         pending.saving = true;
         try {
-          const result = await pending.save(values.content, pending.document.version);
+          const result = await pending.save(values.content, pending.document.version, values.suppressFuture === true);
           if (result.status !== 'saved' && result.status !== 'approved') { this.json(res, 409, { status: 'error', message: result.message ?? 'The review could not be completed.' }); return; }
           this.finishDocument(result); this.json(res, 200, result);
         } catch (error) { this.json(res, 409, { status: 'error', message: error instanceof Error ? error.message : 'The document could not be saved.' }); }

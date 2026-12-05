@@ -53,7 +53,7 @@ test('document structure parser preserves safe text and real heading offsets', a
 });
 
 test('document view preserves edits, requires discard confirmation and reports save failures', async () => {
-  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help'];
+  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help','preference-row','suppress-future'];
   function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, focus() {}, setSelectionRange() {}, scrollIntoView() {}, showModal() { this.open = true; }, close() { this.open = false; } }; }
   const elements = Object.fromEntries(ids.map(id => [`document-${id}`, element()]));
   const doc = { getElementById: id => elements[id], createElement: () => element() };
@@ -79,7 +79,7 @@ test('document view preserves edits, requires discard confirmation and reports s
 
 
 test('proposal review shows scope and returns edited text only on approval', async () => {
-  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help'];
+  const ids = ['dialog','title','purpose','path','dirty','outline','outline-empty','preview','editor','status','warning','close','read','edit','save','cancel','proposal-notice','help','footer-help','preference-row','suppress-future'];
   function element() { return { textContent: '', value: '', hidden: false, disabled: false, open: false, dataset: {}, children: [], classList: { toggle() {} }, addEventListener(type, listener) { this[type] = listener; }, setAttribute() {}, append(child) { this.children.push(child); }, replaceChildren() { this.children = []; }, focus() {}, showModal() { this.open = true; }, close() { this.open = false; } }; }
   const elements = Object.fromEntries(ids.map(id => [`document-${id}`, element()]));
   const context = vm.createContext({ document: { getElementById: id => elements[id], createElement: () => element() }, setTimeout, clearTimeout, Error });
@@ -98,10 +98,12 @@ test('proposal review shows scope and returns edited text only on approval', asy
   assert.equal(elements['document-cancel'].textContent, 'Reject');
   elements['document-edit'].click();
   elements['document-editor'].value = '# Rule\nEdited text'; elements['document-editor'].input();
+  elements['document-suppress-future'].checked = true;
   elements['document-save'].click(); await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(approved.requestId, 'p1'); assert.equal(approved.content, '# Rule\nEdited text'); assert.equal(approved.version, 0);
+  assert.equal(approved.requestId, 'p1'); assert.equal(approved.content, '# Rule\nEdited text'); assert.equal(approved.version, 0); assert.equal(approved.suppressFuture, true);
   assert.equal(rejected, undefined); assert.equal(view.isOpen(), false);
   view.present({ ...proposal, requestId: 'p2', proposalType: 'memory' });
+  assert.equal(elements['document-suppress-future'].checked, false);
   elements['document-editor'].value = 'Changed'; elements['document-editor'].input();
   elements['document-cancel'].click(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(rejected, undefined); assert.equal(elements['document-cancel'].textContent, 'Reject and discard edits');

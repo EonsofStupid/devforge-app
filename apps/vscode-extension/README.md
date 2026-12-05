@@ -53,6 +53,11 @@ It does not measure tokens, provider cost, accuracy, or replacement outcomes.
 or memory. The separate window shows its scope and text, allows editing, and
 returns the explicit approval or rejection; changed text is returned on approval.
 It does not write a file, change a client memory, or grant access to later actions.
+When approving, you can hide future proposals of that type in the current
+workspace. A hidden request returns `not_presented`, not approval; it does not
+authorize writing. Run **DevForge: Reset Review Preferences** to show rule and
+memory proposals again. This first preference applies only to explicit instruction
+review requests, not all documents or activities in other clients.
 
 Workspace review checks the source version and content before applying an
 editor edit and saving. This is a best-effort precheck, not an atomic transaction
