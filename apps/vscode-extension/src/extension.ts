@@ -393,7 +393,8 @@ export class DevForgeHost implements vscode.Disposable {
         await vscode.commands.executeCommand('vscode.diff', left, right, `${file.path} — DevForge preview`, { preview: true });
       } else if (msg.type === 'replaceApply') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
-        try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
+        if (msg.index !== undefined && (typeof msg.index !== 'number' || !Number.isInteger(msg.index))) throw new Error('Invalid file selection.');
+        try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id, msg.index as number | undefined), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
         catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; throw error; }
       } else if (msg.type === 'replaceScanCancel') {
         this.replaceScan?.abort();

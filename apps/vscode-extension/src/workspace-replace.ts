@@ -100,22 +100,24 @@ export class WorkspaceReplace {
     this.preview = undefined;
     return true;
   }
-  async apply(id: string) {
+  async apply(id: string, fileIndex?: number) {
     const p = this.preview;
     if (!p || p.id !== id) throw new Error('This preview is no longer available.');
+    if (fileIndex !== undefined && (!Number.isInteger(fileIndex) || !p.entries[fileIndex])) throw new Error('Choose a file from the current preview.');
+    const selected = fileIndex === undefined ? p.entries : [p.entries[fileIndex]];
     // One-shot, including on failure; callers must preview again.
     this.preview = undefined;
     if (!vscode.workspace.isTrusted || p.incomplete || p.skipped || !p.entries.length) throw new Error('The preview is incomplete or empty. Review a complete preview first.');
     // Check for newly created matching files as well as changes to known files.
     const verifier = new WorkspaceReplace();
-    await verifier.create(p.query, p.replacement, p.scope);
+    await verifier.create(p.query, p.replacement, fileIndex === undefined ? p.scope : selected[0].path);
     const fresh = verifier.preview!;
-    if (fresh.incomplete || fresh.skipped || fresh.entries.length !== p.entries.length || fresh.entries.some((entry, i) => entry.uri.toString() !== p.entries[i].uri.toString() || entry.before !== p.entries[i].before || entry.version !== p.entries[i].version)) throw new Error('The project changed since the preview. Preview again.');
+    if (fresh.incomplete || fresh.skipped || fresh.entries.length !== selected.length || fresh.entries.some((entry, i) => entry.uri.toString() !== selected[i].uri.toString() || entry.before !== selected[i].before || entry.version !== selected[i].version)) throw new Error('The project changed since the preview. Preview again.');
     const folder = vscode.workspace.workspaceFolders?.[0];
     if (!folder || (vscode.workspace.workspaceFolders?.length !== 1)) throw new Error('The project changed; preview again.');
     const base = await realpath(folder.uri.fsPath);
     const docs: vscode.TextDocument[] = [];
-    for (const e of p.entries) {
+    for (const e of selected) {
       const target = await realpath(e.uri.fsPath); const rel = path.relative(base, target);
       if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error('A file is no longer inside the project. Preview again.');
       const doc = await vscode.workspace.openTextDocument(e.uri);
@@ -123,11 +125,11 @@ export class WorkspaceReplace {
       docs.push(doc);
     }
     // Recheck all versions after asynchronous reads, immediately before the native edit.
-    if (!vscode.workspace.isTrusted || docs.some((doc, i) => doc.version !== p.entries[i].version || doc.getText() !== p.entries[i].before)) throw new Error('A file changed since the preview. Preview again.');
+    if (!vscode.workspace.isTrusted || docs.some((doc, i) => doc.version !== selected[i].version || doc.getText() !== selected[i].before)) throw new Error('A file changed since the preview. Preview again.');
     const edit = new vscode.WorkspaceEdit();
-    for (let i = 0; i < docs.length; i++) edit.replace(docs[i].uri, new vscode.Range(docs[i].positionAt(0), docs[i].positionAt(p.entries[i].before.length)), p.entries[i].after);
+    for (let i = 0; i < docs.length; i++) edit.replace(docs[i].uri, new vscode.Range(docs[i].positionAt(0), docs[i].positionAt(selected[i].before.length)), selected[i].after);
     if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code did not apply the changes.');
-    const verified = docs.every((doc, i) => doc.getText() === p.entries[i].after);
-    return { status: verified ? 'applied' : 'verification_failed', verification: verified ? 'editor_content_matches_preview' : 'mismatch', files: docs.length, matches: p.entries.reduce((n, e) => n + e.count, 0), persisted: false };
+    const verified = docs.every((doc, i) => doc.getText() === selected[i].after);
+    return { status: verified ? 'applied' : 'verification_failed', verification: verified ? 'editor_content_matches_preview' : 'mismatch', files: docs.length, matches: selected.reduce((n, e) => n + e.count, 0), affected: selected.map(({ path, count }) => ({ path, count })), remainingFiles: p.entries.length - selected.length, persisted: false };
   }
 }

@@ -44,6 +44,8 @@
   let replacePreview: { id: string; query: string; replacement: string; incomplete: boolean; skipped: number; excluded: number; matches: number; files: {path: string; count: number}[] } | undefined;
   let replaceFile: { id: string; index: number; path: string; count: number; before: string; after: string } | undefined;
   let replaceConfirm = false;
+  let replaceConfirmFile = false;
+  let changeIndex = 0;
 
   $: changed = documentText !== savedText;
   $: previewBlocks = parsePreview(documentText);
@@ -82,12 +84,19 @@
   }
   function previewReplace() {
     if (!query) { replaceError = 'Enter the text to find.'; return; }
-    replaceError = ''; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false; replaceBusy = true; scanProgress = 'Preparing scan…';
+    replaceError = ''; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false; replaceConfirmFile = false; replaceBusy = true; scanProgress = 'Preparing scan…';
     send({ type: 'replacePreviewRequest', query, replacement, scope });
   }
   function chooseReplaceFile(index: number) {
     if (!replacePreview || index < 0 || index >= replacePreview.files.length) return;
-    replaceFile = undefined; send({ type: 'replaceFile', id: replacePreview.id, index });
+    replaceConfirmFile = false; replaceFile = undefined; send({ type: 'replaceFile', id: replacePreview.id, index });
+  }
+  async function jumpToChange(index: number) {
+    if (!replaceFile || index < 0 || index >= replaceFile.count) return;
+    changeIndex = index;
+    await tick();
+    document.getElementById(`removed-change-${index}`)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    document.getElementById(`added-change-${index}`)?.scrollIntoView({ block: 'center', inline: 'nearest' });
   }
   function invalidateReplace() {
     if (replacePreview) send({type: 'replaceCancel', id: replacePreview.id});
@@ -157,9 +166,10 @@
         if (replacePreview?.files.length) chooseReplaceFile(0); else replaceFile = undefined;
       } else if (message.type === 'replaceFile' && message.file?.id === replacePreview?.id) {
         replaceFile = message.file;
+        changeIndex = 0; await jumpToChange(0);
       } else if (message.type === 'replaceApplied') {
         replaceBusy = false; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false;
-        if (message.outcome.status === 'applied') { replaceError = ''; status = `Applied ${message.outcome.matches} replacements in ${message.outcome.files} files. Save in VS Code when ready.`; replaceDialog.close(); }
+        if (message.outcome.status === 'applied') { replaceError = ''; status = `Applied ${message.outcome.matches} replacements in ${message.outcome.files} files.${message.outcome.remainingFiles ? ` ${message.outcome.remainingFiles} files were not applied; preview again to continue.` : ''} Check VS Code for unsaved changes.`; replaceDialog.close(); }
         else replaceError = 'The editor could not verify every change. Inspect the files in VS Code.';
       } else if (message.type === 'operation' && typeof message.message === 'string') {
         status = message.message; error = '';
@@ -249,7 +259,7 @@
       <div class="replace-summary" role="status"><strong>{replacePreview.matches} matches</strong> across <strong>{replacePreview.files.length} files</strong>. No files changed. {#if replacePreview.excluded}<span>{replacePreview.excluded} binary, non-UTF-8, or private session files excluded.</span>{/if}{#if replacePreview.incomplete || replacePreview.skipped}<span>Scan incomplete: {replacePreview.skipped} files could not be scanned{replacePreview.incomplete ? '; a scan limit was reached' : ''}. Narrow the scope before applying.</span>{/if}</div>
       {#if replacePreview.files.length}
         <div class="replace-layout"><nav aria-label="Files with matches"><strong>FILES</strong>{#each replacePreview.files as file, index}<button class:selected={replaceFile?.index === index} on:click={() => chooseReplaceFile(index)}>{file.path}<small>{file.count} matches</small></button>{/each}</nav>
-          <section class="replace-detail">{#if replaceFile}<div class="replace-file-title"><strong>{replaceFile.path}</strong><span>File {replaceFile.index + 1} of {replacePreview.files.length}</span></div><button class="ghost-button" on:click={() => send({ type: 'replaceNativeDiff', id: replaceFile!.id, index: replaceFile!.index })}>Open VS Code diff ↗</button><div class="compare"><div><h3>Before</h3><pre>{replaceFile.before}</pre></div><div><h3>After</h3><pre>{replaceFile.after}</pre></div></div><div class="replace-nav"><button class="ghost-button" disabled={replaceFile.index === 0} on:click={() => chooseReplaceFile(replaceFile!.index - 1)}>← Previous file</button><button class="ghost-button" disabled={replaceFile.index + 1 >= replacePreview.files.length} on:click={() => chooseReplaceFile(replaceFile!.index + 1)}>Next file →</button></div>{:else}<p>Loading file…</p>{/if}</section>
+          <section class="replace-detail">{#if replaceFile}<div class="replace-file-title"><strong>{replaceFile.path}</strong><span>File {replaceFile.index + 1} of {replacePreview.files.length}</span></div><button class="ghost-button" on:click={() => send({ type: 'replaceNativeDiff', id: replaceFile!.id, index: replaceFile!.index })}>Open VS Code diff ↗</button><div class="replace-nav" aria-label="Changes in this file"><button class="ghost-button" disabled={changeIndex === 0} on:click={() => jumpToChange(changeIndex - 1)}>← Previous change</button><span>Change {changeIndex + 1} of {replaceFile.count}</span><button class="ghost-button" disabled={changeIndex + 1 >= replaceFile.count} on:click={() => jumpToChange(changeIndex + 1)}>Next change →</button></div><div class="compare"><div><h3>Before · removed text</h3><pre>{#each replaceFile.before.split(replacePreview.query) as part, i}{part}{#if i < replaceFile.count}<mark id={`removed-change-${i}`} class="removed">{replacePreview.query}</mark>{/if}{/each}</pre></div><div><h3>After · added text</h3><pre>{#each replaceFile.before.split(replacePreview.query) as part, i}{part}{#if i < replaceFile.count}<mark id={`added-change-${i}`} class="added">{replacePreview.replacement || '(removed)'}</mark>{/if}{/each}</pre></div></div><div class="replace-nav"><button class="ghost-button" disabled={replaceFile.index === 0} on:click={() => chooseReplaceFile(replaceFile!.index - 1)}>← Previous file</button><button class="ghost-button" disabled={replaceFile.index + 1 >= replacePreview.files.length} on:click={() => chooseReplaceFile(replaceFile!.index + 1)}>Next file →</button></div>{#if replaceConfirmFile}<div class="discard" role="alert">Apply {replaceFile.count} replacements in {replaceFile.path}? <button on:click={() => { replaceBusy = true; send({type: 'replaceApply', id: replacePreview!.id, index: replaceFile!.index}); }}>Yes, apply this file</button> <button on:click={() => replaceConfirmFile = false}>Keep reviewing</button></div>{:else}<button class="secondary-button" disabled={replaceBusy || replacePreview.incomplete || replacePreview.skipped > 0} on:click={() => replaceConfirmFile = true}>Apply this file…</button>{/if}{:else}<p>Loading file…</p>{/if}</section>
         </div>
       {:else}<p>No matches found in the scanned files.</p>{/if}
       {#if replaceConfirm}<div class="discard" role="alert">Apply all {replacePreview.matches} replacements in {replacePreview.files.length} files? <button on:click={() => { replaceBusy = true; send({type: 'replaceApply', id: replacePreview!.id}); }}>Yes, apply these changes</button> <button on:click={() => replaceConfirm = false}>Keep reviewing</button></div>{/if}
@@ -312,6 +322,8 @@
   .replace-dialog .replace-layout nav button.selected{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
   .replace-dialog .compare pre{background:var(--vscode-diffEditor-removedTextBackground);color:var(--vscode-editor-foreground);border-color:var(--vscode-diffEditor-removedLineBackground)}
   .replace-dialog .compare>div+div pre{background:var(--vscode-diffEditor-insertedTextBackground);border-color:var(--vscode-diffEditor-insertedLineBackground)}
+  .replace-dialog mark.removed{background:#b52d38;color:#fff;text-decoration:line-through}
+  .replace-dialog mark.added{background:#18783c;color:#fff;text-decoration:underline}
   .replace-dialog .primary-button{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
   .replace-dialog .primary-button:hover{background:var(--vscode-button-hoverBackground)}
   .replace-dialog .secondary-button,.replace-dialog .ghost-button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-color:var(--vscode-contrastBorder,transparent)}
