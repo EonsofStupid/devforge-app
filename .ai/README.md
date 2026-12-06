@@ -39,3 +39,5 @@ The planned project and unassigned-chat interface is described in
 [conversation organization](plans/conversation-organization.md).
 The phased engineering plan, run checkpoints and internal-build boundaries are
 in [resumable development workflows](plans/resumable-development-workflows.md).
+For visible milestones and manual checks of the native UI, see
+[native interaction validation](plans/native-interactions-validation.md).

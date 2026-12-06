@@ -9,6 +9,7 @@ implement general nudge orchestration, provider execution, token accounting or
 handoff. A first native nudge is requested for an incomplete editor preview.
 The milestone and acceptance criteria below remain incomplete.
 Boundary: [ADR 0001](../decisions/0001-development-pipeline.md). Read alongside
+[native interaction validation plan](native-interactions-validation.md),
 [development workflow](../workflows/development.md), [workflow gates](../../docs/integration-and-workflow-gates.md),
 [conversation requirements](../../docs/conversation-planning-fabric.md), and
 [conversation organization](conversation-organization.md). The first supported
