@@ -9,6 +9,9 @@ import { McpBridge } from './mcp-bridge.js';
 import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
 import { BridgePairing } from './bridge-pairing.js';
 import { WorkspaceReplace } from './workspace-replace.js';
+import { WorkflowDiagnostics } from './devtools/workflow-diagnostics.js';
+
+declare const DEVFORGE_INTERNAL: boolean;
 
 type DocumentState = { uri: string; content: string; version: number; dirty: boolean; purpose?: string; requestId?: string };
 type ReviewResult = { status: string; changed?: boolean; uri?: string; version?: number; message?: string; content?: string };
@@ -35,7 +38,10 @@ export class DevForgeHost implements vscode.Disposable {
   private pendingReplaceStart?: { query: string; replacement: string; scope: string };
   private replaceOutcome: Record<string, unknown> = { status: 'idle' };
   private readonly pairing: BridgePairing;
+  private readonly diagnostics?: WorkflowDiagnostics;
+  private diagnosticRun?: { id: string; started: number; previewId?: string };
   constructor(private readonly context: vscode.ExtensionContext) {
+    if (DEVFORGE_INTERNAL) this.diagnostics = new WorkflowDiagnostics(context);
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('devforge-preview', {
       provideTextDocumentContent: uri => this.diffContent.get(uri.toString()) ?? ''
     }));
@@ -56,7 +62,7 @@ export class DevForgeHost implements vscode.Disposable {
       file: (id, index) => this.standaloneWorkspaceReplace.file(id, index),
       apply: id => this.standaloneWorkspaceReplace.apply(id),
       cancel: id => this.standaloneWorkspaceReplace.cancel(id)
-    }, () => context.extensionMode !== vscode.ExtensionMode.Production || vscode.workspace.getConfiguration('devforge').get<boolean>('internalDiagnostics', false));
+    }, () => DEVFORGE_INTERNAL || context.extensionMode !== vscode.ExtensionMode.Production);
   }
 
   async startStandaloneGuide(query: string, replacement?: string): Promise<Record<string, unknown>> {
@@ -215,6 +221,8 @@ export class DevForgeHost implements vscode.Disposable {
 
   async previewWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
     if (this.replaceScan) throw new Error('A preview is already scanning. Cancel it before starting another.');
+    this.diagnosticRun = { id: randomUUID(), started: Date.now() };
+    this.traceWorkflow('Preview requested', 'started');
     const controller = this.replaceScan = new AbortController();
     this.diffContent.clear();
     this.pendingReplaceStart = { query, replacement, scope };
@@ -223,16 +231,26 @@ export class DevForgeHost implements vscode.Disposable {
       await this.openExperience();
       if (this.ready) { this.post({ type: 'replaceStart', ...this.pendingReplaceStart }); this.pendingReplaceStart = undefined; }
       preview = await this.workspaceReplace.create(query, replacement, scope, { signal: controller.signal, onProgress: (scanned, total) => this.post({ type: 'replaceProgress', scanned, total }) });
+    } catch (error) {
+      this.traceWorkflow('Preview', controller.signal.aborted ? 'cancelled' : 'failed');
+      throw error;
     } finally {
       if (this.replaceScan === controller) this.replaceScan = undefined;
       this.pendingReplaceStart = undefined;
     }
     if (controller.signal.aborted) throw new Error('Search cancelled.');
+    if (this.diagnosticRun) this.diagnosticRun.previewId = preview.id;
+    this.traceWorkflow('Preview completeness gate', preview.incomplete || preview.skipped ? 'blocked: incomplete' : 'passed');
+    this.traceWorkflow('Preview', 'ready for review');
     this.pendingReplace = preview;
     this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
     if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
     return this.replaceOutcome;
   }
+  private traceWorkflow(phase: string, outcome: string): void {
+    if (this.diagnosticRun) this.diagnostics?.record(this.diagnosticRun.id, phase, outcome, this.diagnosticRun.started);
+  }
+  openWorkflowDiagnostics(): void { this.diagnostics?.open(); }
   workspaceReplaceStatus(id: string): Record<string, unknown> {
     return this.replaceOutcome.previewId === id ? { ...this.replaceOutcome, requestId: id } : { status: 'unknown', requestId: id };
   }
@@ -394,13 +412,14 @@ export class DevForgeHost implements vscode.Disposable {
       } else if (msg.type === 'replaceApply') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
         if (msg.index !== undefined && (typeof msg.index !== 'number' || !Number.isInteger(msg.index))) throw new Error('Invalid file selection.');
-        try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id, msg.index as number | undefined), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
-        catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; throw error; }
+        if (this.diagnosticRun?.previewId === msg.id) this.traceWorkflow('Local apply requested', 'started');
+        try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id, msg.index as number | undefined), previewId: msg.id }; if (this.diagnosticRun?.previewId === msg.id) this.traceWorkflow('Apply result', String(this.replaceOutcome.status)); this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
+        catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; if (this.diagnosticRun?.previewId === msg.id) this.traceWorkflow('Apply result', 'failed or conflict'); throw error; }
       } else if (msg.type === 'replaceScanCancel') {
         this.replaceScan?.abort();
       } else if (msg.type === 'replaceCancel') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
-        if (this.workspaceReplace.cancel(msg.id)) this.replaceOutcome = { status: 'cancelled', previewId: msg.id };
+        if (this.workspaceReplace.cancel(msg.id)) { this.replaceOutcome = { status: 'cancelled', previewId: msg.id }; if (this.diagnosticRun?.previewId === msg.id) this.traceWorkflow('Review', 'cancelled'); }
       } else if (msg.type === 'nativeSearch') {
         if (typeof msg.query !== 'string' || (msg.replace !== undefined && typeof msg.replace !== 'string')) throw new Error('Invalid search request.');
         await this.searchInWorkspace(msg.query, msg.replace as string | undefined);
@@ -416,11 +435,12 @@ export class DevForgeHost implements vscode.Disposable {
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
-  dispose(): void { this.diffContent.clear(); this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+  dispose(): void { this.diagnostics?.dispose(); this.diffContent.clear(); this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
 }
 
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
   const host = new DevForgeHost(context);
+  if (DEVFORGE_INTERNAL) context.subscriptions.push(vscode.commands.registerCommand('devforge.internal.openWorkflows', () => host.openWorkflowDiagnostics()));
   const bridge = host.bridge;
   const indicator = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
   indicator.command = 'devforge.startBridge';

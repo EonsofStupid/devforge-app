@@ -12,7 +12,6 @@
   "main": "./dist/extension.cjs",
   "activationEvents": ["onStartupFinished", "onCommand:devforge.open", "onCommand:devforge.reviewFile", "onCommand:devforge.search", "onCommand:devforge.standaloneGuide", "onCommand:devforge.startBridge"],
   "contributes": {
-    "configuration": { "title": "DevForge", "properties": { "devforge.internalDiagnostics": { "type": "boolean", "default": false, "scope": "application", "description": "Show local developer traces for troubleshooting. Does not measure model tokens or cost." } } },
     "commands": [
       { "command": "devforge.open", "title": "DevForge: Open Workspace" },
       { "command": "devforge.reviewFile", "title": "DevForge: Review File" },

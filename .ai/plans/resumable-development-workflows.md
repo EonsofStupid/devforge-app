@@ -1,6 +1,12 @@
 # Resumable development workflows: implementation plan
 
 Status: implementation plan, not a claim that the planned features exist.
+Implementation note: an internal VSIX now includes a VS Code-hosted diagnostic
+view for the editor search/replace preview and apply lifecycle. It records a
+bounded, workspace-scoped history through VS Code workspace state. This is not a
+durable workflow engine, does not restore reviews after restart, and does not
+implement automatic nudges, provider execution, token accounting or handoff.
+The milestone and acceptance criteria below remain incomplete.
 Boundary: [ADR 0001](../decisions/0001-development-pipeline.md). Read alongside
 [development workflow](../workflows/development.md), [workflow gates](../../docs/integration-and-workflow-gates.md),
 [conversation requirements](../../docs/conversation-planning-fabric.md), and

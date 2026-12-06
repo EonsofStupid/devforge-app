@@ -63,10 +63,19 @@ served by the running VS Code extension, and is not always-on-top. Its native
 search button opens VS Code search; it does not apply a replacement.
 
 The separate window includes developer traces in extension-development mode or
-when the user enables the application setting `devforge.internalDiagnostics`.
+the separately packaged internal build.
 It shows local guide counts and bounded review/replacement lifecycle events and
 elapsed time; it does not include source text or file paths. It does not measure
 model tokens, provider cost or accuracy. The trace is in process memory only.
+
+Build the separate internal VSIX with `npm run vscode:package:internal`. Install
+it into a separate VS Code profile or disable the customer extension first: both
+builds register the same normal DevForge commands. In the internal build, run
+**DevForge Internal: Open Workflow Diagnostics** to inspect editor-hosted
+search-and-replace events. The workspace-local VS Code state keeps at most 200
+events without search text, source, or paths. This is diagnostic history, not a
+durable workflow checkpoint or proof that a user saw a view. Tokens and cost are
+not measured. Automatic nudge rules and resumed workflows are not implemented.
 
 `ui_review_instruction` asks the developer to review a proposed workspace rule
 or memory. The separate window shows its scope and text, allows editing, and

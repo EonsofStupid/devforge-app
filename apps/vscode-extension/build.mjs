@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 
 const extension = dirname(fileURLToPath(import.meta.url));
 const root = resolve(extension, '../..');
-const dist = join(extension, 'dist');
+const internal = process.env.DEVFORGE_INTERNAL_BUILD === '1';
+const dist = join(extension, internal ? 'dist-internal' : 'dist');
 await mkdir(dist, { recursive: true });
 const run = async (command, args) => {
   const process = spawn(command, args, { cwd: extension, stdio: 'inherit', windowsHide: true });
@@ -15,7 +16,8 @@ const run = async (command, args) => {
 };
 await run(process.execPath, [join(extension, 'build-webview.mjs')]);
 await build({ entryPoints: [join(extension, 'src/extension.ts')], outfile: join(dist, 'extension.cjs'),
-  bundle: true, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'], legalComments: 'none' });
+  bundle: true, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'], legalComments: 'none',
+  define: { DEVFORGE_INTERNAL: String(internal) }, minifySyntax: true });
 await copyFile(join(extension, 'src/stdio-proxy.cjs'), join(dist, 'stdio-proxy.cjs'));
 await copyFile(join(extension, 'src/bridge-discovery.cjs'), join(dist, 'bridge-discovery.cjs'));
 await copyFile(join(extension, 'src/relay-launcher.cjs'), join(dist, 'relay-launcher.cjs'));

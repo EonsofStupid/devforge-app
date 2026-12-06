@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const output = join(root, 'dist');
+const output = join(root, process.env.DEVFORGE_INTERNAL_BUILD === '1' ? 'dist-internal' : 'dist');
 await mkdir(output, { recursive: true });
 const styles = [];
 await build({

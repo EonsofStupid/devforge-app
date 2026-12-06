@@ -4,6 +4,7 @@ apps/ide/src-gen/
 apps/ide/gen-esbuild.*.mjs
 apps/ide/lib/
 apps/vscode-extension/dist/
+apps/vscode-extension/dist-internal/
 apps/vscode-extension/LICENSE
 apps/vscode-extension/THIRD_PARTY_NOTICES
 *.vsix

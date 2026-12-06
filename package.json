@@ -29,6 +29,7 @@
     "gallery:verify": "node examples/interaction-gallery/verify.mjs",
     "vscode:build": "node apps/vscode-extension/build.mjs",
     "vscode:package": "node apps/vscode-extension/package.mjs",
+    "vscode:package:internal": "node apps/vscode-extension/package-internal.mjs",
     "vscode:test": "node tests/vscode/run-host.mjs",
     "ide:install": "npm install",
     "ide:build": "npm run build --workspace @devforge/ide",

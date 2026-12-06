@@ -4,12 +4,14 @@ const vscode = require('vscode');
 const path = require('node:path');
 
 exports.run = async function run() {
-  const extension = vscode.extensions.getExtension('eonsofstupid.devforge');
+  const internal = process.env.DEVFORGE_TEST_INTERNAL === '1';
+  const extension = vscode.extensions.getExtension(internal ? 'eonsofstupid.devforge-internal' : 'eonsofstupid.devforge');
   assert.ok(extension, 'VS Code must discover the DevForge extension manifest');
   const api = await extension.activate();
   assert.ok(extension.isActive, 'DevForge must activate');
   assert.ok(api && typeof api.openExperience === 'function', 'Extension exposes real host operations');
   const commands = await vscode.commands.getCommands(true);
+  assert.equal(commands.includes('devforge.internal.openWorkflows'), internal, 'Internal command exists only in the internal build');
   assert.ok(commands.includes('devforge.open'), 'DevForge open command is registered');
   assert.ok(commands.includes('devforge.reviewFile'), 'DevForge document review command is registered');
   assert.ok(commands.includes('devforge.standaloneGuide'), 'Standalone guide command is registered');
@@ -194,6 +196,15 @@ exports.run = async function run() {
     assert.match(before.getText(), /Reviewed/);
     const outcome = await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId });
     assert.equal(outcome.status, 'applied'); assert.equal(outcome.affected[0].path, 'second.md');
+    if (internal) {
+      await vscode.commands.executeCommand('devforge.internal.openWorkflows');
+      const html = api.diagnostics.panel.webview.html;
+      assert.match(html, /Workflow diagnostics/);
+      assert.match(html, /Preview completeness gate/);
+      assert.match(html, /Apply result/);
+      assert.doesNotMatch(html, /Updated|Reviewed/, 'Diagnostic view does not include search or replacement text');
+      assert.match(html, /tokens and cost are unavailable/);
+    }
   }
   if (process.env.DEVFORGE_TEST_CODEX_EXE) await require('./codex-app-server.cjs')({ api, workspace: process.env.DEVFORGE_TEST_WORKSPACE, standaloneUrl });
   const standaloneResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'ui_start_guidance', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });

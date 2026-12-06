@@ -95,7 +95,7 @@ document changed; it does not return the edited document. Saving rechecks the
 source version and content, but does not lock out simultaneous external writes.
 Ask the client to read the file afterward when it needs the revised content.
 
-The separate window's **Developer trace** toggle shows the bounded in-memory
+In extension-development mode or the internal build, the separate window's **Developer trace** toggle shows the bounded in-memory
 review lifecycle: requested, renderer-acknowledged presented, and final outcome
 or error, with request ID and elapsed time. It does not record document text,
 paths, tokens, model cost or arbitrary assistant activity. The trace is not
