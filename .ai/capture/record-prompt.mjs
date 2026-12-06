@@ -18,12 +18,21 @@ async function ensureDirectory(parent, name) {
 
 // This function receives an event from an integration; it does not connect one.
 export async function recordPrompt(projectRoot, event) {
+  if (event?.hook_event_name !== 'UserPromptSubmit') throw new Error('Invalid prompt event');
+  return recordConversationEvent(projectRoot, event);
+}
+
+export async function recordConversationEvent(projectRoot, event) {
+  const prompt = event?.hook_event_name === 'UserPromptSubmit';
+  const stop = event?.hook_event_name === 'Stop';
   if (!event || typeof event !== 'object' || Array.isArray(event) ||
-      event.hook_event_name !== 'UserPromptSubmit' ||
+      (!prompt && !stop) ||
       typeof event.session_id !== 'string' || !event.session_id ||
       typeof event.turn_id !== 'string' || !event.turn_id ||
-      typeof event.prompt !== 'string' || typeof event.cwd !== 'string') {
-    throw new Error('Invalid prompt event');
+      (prompt && typeof event.prompt !== 'string') ||
+      (stop && event.last_assistant_message !== null && typeof event.last_assistant_message !== 'string') ||
+      typeof event.cwd !== 'string') {
+    throw new Error('Invalid conversation event');
   }
   const root = await realpath(projectRoot);
   const cwd = await realpath(event.cwd);
@@ -34,8 +43,8 @@ export async function recordPrompt(projectRoot, event) {
   const ai = await ensureDirectory(root, '.ai');
   const chats = await ensureDirectory(ai, 'chats');
   const session = await ensureDirectory(chats, digest(event.session_id));
-  const record = { schemaVersion: 1, source: 'codex-hook', eventType: 'user-prompt-submitted',
-    receivedAt: new Date().toISOString(), coverage: 'received-prompt-only', raw: event };
+  const record = { schemaVersion: 1, source: 'codex-hook', eventType: prompt ? 'user-prompt-submitted' : 'assistant-turn-stopped',
+    receivedAt: new Date().toISOString(), coverage: prompt ? 'received-prompt-only' : 'last-assistant-message-only', raw: event };
   const filename = `${digest(event.turn_id)}-${randomUUID()}.json`;
   await writeFile(path.join(session, filename), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   return { status: 'recorded', coverage: record.coverage };

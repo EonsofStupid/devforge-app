@@ -13,10 +13,11 @@ runtime is established by this decision.
 
 Client-specific integrations translate supported events into a shared capture
 boundary. They cannot see messages a client does not send. The first recorder
-stores one received prompt event per file in ignored `.ai/chats/`, retaining the
-original parsed event and separate provenance. Other conversation events,
-attachments, delivery, full transcripts and clients are not covered by this
-recorder. A hook must be configured and trusted in its actual host before any
+stores received prompt and stop events as separate files in ignored `.ai/chats/`,
+retaining the original parsed event and separate provenance. A stop event contains
+only the latest assistant message when supplied by the host. Intermediate
+messages, attachments, delivery, full transcripts and other clients are not
+covered by this recorder. A hook must be configured and trusted in its actual host before any
 automatic capture occurs; a test with a simulated event does not prove that.
 
 Raw records can contain secrets and are not encrypted. Capture is local,

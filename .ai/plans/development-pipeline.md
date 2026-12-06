@@ -6,7 +6,7 @@ Boundary: [ADR 0001](../decisions/0001-development-pipeline.md).
 | --- | --- | --- |
 | Document contributor stages and project ownership | Existing project instructions and maintained patterns | Established as guidance |
 | Preserve received prompt events locally | Scoped recorder, ignored storage and deterministic tests | Implemented locally; host delivery requires separate validation |
-| Enable Codex event delivery | Supported hook registration, user trust and real desktop/CLI test | Not yet demonstrated |
+| Enable Codex event delivery | Project hook registration, user trust and real desktop/CLI test | Registered; user trust and live desktop/CLI delivery not yet demonstrated |
 | Capture other conversation events and clients | Documented client integration and source-specific coverage tests | Not implemented |
 | Link request, decision, plan, constraints and implementation | Stable identities and reviewable evidence | Not implemented |
 | Execute configurable gates and collect evaluation evidence | Tested contracts, policy, actual checks and failure reporting | Not implemented |

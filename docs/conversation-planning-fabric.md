@@ -63,7 +63,8 @@ or that encryption, redaction, or complete client coverage is already delivered.
 
 The repository tracks `.ai/intent.md` as project guidance. `.ai/chats/`, the
 existing `.ai/sessions/` and `.ai/experiments/` are ignored. A local prompt
-recorder exists, but is not connected to a client or a complete session recorder;
+recorder and Codex project hook configuration exist, but live client delivery
+and a complete session recorder have not been demonstrated;
 there is no data-retention service. See [project context](../.ai/README.md).
 Consumers must honor each project's privacy and source-control configuration.
 
