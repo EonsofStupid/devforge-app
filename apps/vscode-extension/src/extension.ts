@@ -29,10 +29,14 @@ export class DevForgeHost implements vscode.Disposable {
   private pendingGuides: { query: string; replacement?: string }[] = [];
   private readonly workspaceReplace = new WorkspaceReplace();
   private readonly standaloneWorkspaceReplace = new WorkspaceReplace();
+  private readonly diffContent = new Map<string, string>();
   private pendingReplace?: Awaited<ReturnType<WorkspaceReplace['create']>>;
   private replaceOutcome: Record<string, unknown> = { status: 'idle' };
   private readonly pairing: BridgePairing;
   constructor(private readonly context: vscode.ExtensionContext) {
+    context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('devforge-preview', {
+      provideTextDocumentContent: uri => this.diffContent.get(uri.toString()) ?? ''
+    }));
     this.pairing = new BridgePairing(context, this.bridge);
     this.standalone = new StandaloneGuidance(vscode.Uri.joinPath(context.extensionUri, 'dist', 'standalone').fsPath, async url => {
       if (process.platform !== 'win32') throw new Error('Standalone window launching is currently supported on Windows only.');
@@ -199,11 +203,16 @@ export class DevForgeHost implements vscode.Disposable {
   async searchInWorkspace(query: string, replacement?: string): Promise<{status: 'shown'}> {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
     if (!query || query.length > 4096 || (replacement?.length ?? 0) > 4096) throw new Error('Enter a search term of at most 4096 characters.');
-    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, triggerSearch: true, isRegex: false, isCaseSensitive: true });
+    if (!vscode.workspace.workspaceFolders?.length) throw new Error('Open a project before searching.');
+    // VS Code resolves ${...} in command arguments. Reject these sequences so
+    // an assistant cannot substitute environment variables or configuration.
+    if (query.includes('${') || replacement?.includes('${')) throw new Error('Variable expressions are not supported in search terms.');
+    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, triggerSearch: true, isRegex: false, isCaseSensitive: true, useExcludeSettingsAndIgnoreFiles: true });
     return { status: 'shown' }; // opening native search is not replacement execution
   }
 
   async previewWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
+    this.diffContent.clear();
     const preview = await this.workspaceReplace.create(query, replacement, scope);
     this.pendingReplace = preview;
     this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
@@ -360,6 +369,14 @@ export class DevForgeHost implements vscode.Disposable {
       } else if (msg.type === 'replaceFile') {
         if (typeof msg.id !== 'string' || typeof msg.index !== 'number') throw new Error('Invalid file request.');
         this.post({ type: 'replaceFile', file: this.workspaceReplace.file(msg.id, msg.index) });
+      } else if (msg.type === 'replaceNativeDiff') {
+        if (typeof msg.id !== 'string' || typeof msg.index !== 'number') throw new Error('Invalid file request.');
+        const file = this.workspaceReplace.file(msg.id, msg.index);
+        const left = vscode.Uri.from({ scheme: 'devforge-preview', path: `/${msg.id}/${msg.index}/before/${file.path}` });
+        const right = vscode.Uri.from({ scheme: 'devforge-preview', path: `/${msg.id}/${msg.index}/after/${file.path}` });
+        this.diffContent.set(left.toString(), file.before);
+        this.diffContent.set(right.toString(), file.after);
+        await vscode.commands.executeCommand('vscode.diff', left, right, `${file.path} — DevForge preview`, { preview: true });
       } else if (msg.type === 'replaceApply') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
         try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
@@ -382,7 +399,7 @@ export class DevForgeHost implements vscode.Disposable {
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
-  dispose(): void { this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+  dispose(): void { this.diffContent.clear(); this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
 }
 
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
@@ -411,7 +428,8 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
     }),
     vscode.commands.registerCommand('devforge.search', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
-      await host.openExperience();
+      if (!vscode.workspace.workspaceFolders?.length) { void vscode.window.showWarningMessage('Open a project before searching.'); return; }
+      await vscode.commands.executeCommand('workbench.action.replaceInFiles');
     }),
     vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, decision record, rule and memory reviews again in this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {

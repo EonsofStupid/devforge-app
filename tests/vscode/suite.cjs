@@ -47,6 +47,9 @@ exports.run = async function run() {
   assert.equal((await relativeReview).status, 'cancelled');
   const search = await api.searchInWorkspace('Saved via DevForge', 'Updated');
   assert.equal(search.status, 'shown', 'Opens the native workspace search UI without applying changes');
+  assert.match(document.getText(), /Saved via DevForge/, 'Opening native search does not edit the document');
+  await assert.rejects(() => api.searchInWorkspace('${env:SECRET}', 'value'), /Variable expressions/);
+  await assert.rejects(() => api.searchInWorkspace('value', '${env:SECRET}'), /Variable expressions/);
   {
   await fs.writeFile(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'second.md'), 'Saved via DevForge again.\n');
   const proposal = await api.workspaceReplace.create('Saved via DevForge', 'Updated');
@@ -54,6 +57,9 @@ exports.run = async function run() {
   assert.equal(proposal.files.length, 2);
   assert.match(document.getText(), /Saved via DevForge/, 'Preview does not mutate');
   assert.match(api.workspaceReplace.file(proposal.id, 0).after, /Updated/);
+  await api.onMessage({ type: 'replaceNativeDiff', id: proposal.id, index: 0 });
+  assert.ok(vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label.includes('DevForge preview'))), 'Preview opens the native VS Code diff editor');
+  assert.match(document.getText(), /Saved via DevForge/, 'Opening the native diff does not edit the file');
   const applied = await api.workspaceReplace.apply(proposal.id);
   assert.equal(applied.status, 'applied');
   assert.match(document.getText(), /Updated/, 'Native edit changes the open document');
