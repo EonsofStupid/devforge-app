@@ -1,6 +1,8 @@
 # Development pipeline: plan of action and milestones
 
 Boundary: [ADR 0001](../decisions/0001-development-pipeline.md).
+Detailed implementation and recovery design:
+[resumable development workflows](resumable-development-workflows.md).
 
 | Milestone | Dependency and evidence | Status |
 | --- | --- | --- |
