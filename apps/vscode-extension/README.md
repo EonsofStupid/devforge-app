@@ -75,7 +75,13 @@ builds register the same normal DevForge commands. In the internal build, run
 search-and-replace events. The workspace-local VS Code state keeps at most 200
 events without search text, source, or paths. This is diagnostic history, not a
 durable workflow checkpoint or proof that a user saw a view. Tokens and cost are
-not measured. Automatic nudge rules and resumed workflows are not implemented.
+not measured. Resumed workflows are not implemented.
+The first deterministic native nudge warns when an editor-hosted replacement
+preview skips files or is incomplete; it never applies changes. Choose to
+review the preview, dismiss it, or hide this warning for the workspace. Reset
+the preference with **DevForge: Reset Review Preferences**. The internal view
+records the request and eventual outcome when available; requesting a VS Code
+notification is not proof the person saw it. Other nudge rules remain unimplemented.
 
 `ui_review_instruction` asks the developer to review a proposed workspace rule
 or memory. The separate window shows its scope and text, allows editing, and

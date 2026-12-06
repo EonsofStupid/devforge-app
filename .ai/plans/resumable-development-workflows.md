@@ -5,7 +5,8 @@ Implementation note: an internal VSIX now includes a VS Code-hosted diagnostic
 view for the editor search/replace preview and apply lifecycle. It records a
 bounded, workspace-scoped history through VS Code workspace state. This is not a
 durable workflow engine, does not restore reviews after restart, and does not
-implement automatic nudges, provider execution, token accounting or handoff.
+implement general nudge orchestration, provider execution, token accounting or
+handoff. A first native nudge is requested for an incomplete editor preview.
 The milestone and acceptance criteria below remain incomplete.
 Boundary: [ADR 0001](../decisions/0001-development-pipeline.md). Read alongside
 [development workflow](../workflows/development.md), [workflow gates](../../docs/integration-and-workflow-gates.md),

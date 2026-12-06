@@ -2,7 +2,7 @@
   "name": "devforge",
   "displayName": "DevForge",
   "description": "Visual guidance and IDE-native tools for AI-assisted development.",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "type": "module",
   "publisher": "EonsofStupid",
   "repository": { "type": "git", "url": "https://github.com/EonsofStupid/devforge-app.git" },

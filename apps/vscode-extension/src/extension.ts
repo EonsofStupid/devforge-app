@@ -10,6 +10,7 @@ import { StandaloneGuidance, type StandaloneDocument } from './standalone.js';
 import { BridgePairing } from './bridge-pairing.js';
 import { WorkspaceReplace } from './workspace-replace.js';
 import { WorkflowDiagnostics } from './devtools/workflow-diagnostics.js';
+import { previewNudge } from '../../../packages/interaction/preview-nudge.js';
 
 declare const DEVFORGE_INTERNAL: boolean;
 
@@ -40,6 +41,7 @@ export class DevForgeHost implements vscode.Disposable {
   private readonly pairing: BridgePairing;
   private readonly diagnostics?: WorkflowDiagnostics;
   private diagnosticRun?: { id: string; started: number; previewId?: string };
+  private previewNudgeActive = false;
   constructor(private readonly context: vscode.ExtensionContext) {
     if (DEVFORGE_INTERNAL) this.diagnostics = new WorkflowDiagnostics(context);
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('devforge-preview', {
@@ -127,6 +129,7 @@ export class DevForgeHost implements vscode.Disposable {
   async resetReviewPreferences(): Promise<void> {
     const keys = this.context.workspaceState.keys().filter(key => key.startsWith('devforge.review.suppress.'));
     await Promise.all(keys.map(key => this.context.workspaceState.update(key, undefined)));
+    await this.context.workspaceState.update('devforge.nudge.incompletePreview.hidden', undefined);
   }
 
   private async presentStandaloneDocument(uri: vscode.Uri, purpose: string): Promise<ReviewResult> {
@@ -245,7 +248,32 @@ export class DevForgeHost implements vscode.Disposable {
     this.pendingReplace = preview;
     this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
     if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
+    void this.offerPreviewNudge(preview.id, preview.incomplete, preview.skipped);
     return this.replaceOutcome;
+  }
+  private async offerPreviewNudge(previewId: string, incomplete: boolean, skipped: number): Promise<void> {
+    const result = previewNudge({ type: 'workspace.replace.preview', version: 1, incomplete, skipped });
+    if (result.status !== 'requested') return;
+    const run = this.diagnosticRun;
+    const workspace = vscode.workspace.workspaceFolders?.map(folder => folder.uri.toString()).join('\n');
+    const trace = (outcome: string) => { if (run) this.diagnostics?.record(run.id, 'Incomplete preview nudge', outcome, run.started); };
+    if (this.context.workspaceState.get('devforge.nudge.incompletePreview.hidden') === true) { trace('suppressed'); return; }
+    if (this.previewNudgeActive) { trace('already pending'); return; }
+    this.previewNudgeActive = true;
+    trace('requested from VS Code');
+    try {
+      const choice = await vscode.window.showWarningMessage(result.interaction.message, ...result.interaction.actions);
+      if (workspace !== vscode.workspace.workspaceFolders?.map(folder => folder.uri.toString()).join('\n')) { trace('workspace changed'); return; }
+      if (choice === 'Do not show again') {
+        await this.context.workspaceState.update('devforge.nudge.incompletePreview.hidden', true);
+        trace('hidden for workspace');
+      } else if (choice === 'Review preview') {
+        if (!vscode.workspace.isTrusted || this.replaceOutcome.previewId !== previewId || this.replaceOutcome.status !== 'awaiting_review') { trace('preview no longer active'); return; }
+        await this.openExperience();
+        trace('review opened');
+      } else trace('dismissed');
+    } catch { trace('unavailable'); }
+    finally { this.previewNudgeActive = false; }
   }
   private traceWorkflow(phase: string, outcome: string): void {
     if (this.diagnosticRun) this.diagnostics?.record(this.diagnosticRun.id, phase, outcome, this.diagnosticRun.started);
@@ -468,7 +496,7 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       if (!vscode.workspace.workspaceFolders?.length) { void vscode.window.showWarningMessage('Open a project before searching.'); return; }
       await vscode.commands.executeCommand('workbench.action.replaceInFiles');
     }),
-    vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge will show plan, decision record, rule and memory reviews again in this workspace.'); }),
+    vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge review and incomplete-preview guidance preferences have been reset for this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
       const outcome = await host.standalone.open();

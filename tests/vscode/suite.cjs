@@ -204,6 +204,15 @@ exports.run = async function run() {
       assert.match(html, /Apply result/);
       assert.doesNotMatch(html, /Updated|Reviewed/, 'Diagnostic view does not include search or replacement text');
       assert.match(html, /tokens and cost are unavailable/);
+      const oversized = path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'oversized.txt');
+      await fs.writeFile(oversized, Buffer.alloc(11 * 1024 * 1024, 65));
+      try {
+        const blocked = await api.previewWorkspaceReplace('needle', 'replacement', 'oversized.txt');
+        assert.ok(blocked.skipped > 0, 'Actual scan reports the oversized file as skipped');
+        assert.match(api.diagnostics.panel.webview.html, /Incomplete preview nudge/, 'Real incomplete preview requests the native nudge');
+        assert.match(api.diagnostics.panel.webview.html, /requested from VS Code/);
+        await assert.rejects(() => api.workspaceReplace.apply(blocked.previewId), /incomplete or empty/);
+      } finally { await fs.unlink(oversized); }
     }
   }
   if (process.env.DEVFORGE_TEST_CODEX_EXE) await require('./codex-app-server.cjs')({ api, workspace: process.env.DEVFORGE_TEST_WORKSPACE, standaloneUrl });
