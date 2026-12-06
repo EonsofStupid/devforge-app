@@ -37,7 +37,7 @@ poll or scrape other applications' private interfaces to manufacture coverage.
 ## Raw project record
 
 For an enabled development project, the requested target is an append-only raw
-record in `.ai/sessions/` of **every request and chat event the integration
+record in `.ai/chats/` of **every request and chat event the integration
 actually receives**. Save the original payload before deriving summaries or
 decisions; do not silently sample, discard or replace it with a model summary.
 Keep ordering and source, session, project, time and capture-coverage metadata
@@ -61,10 +61,11 @@ not through AI context or raw chat capture; capture only the approved status.
 Never claim that a normal chat message containing a secret is automatically safe
 or that encryption, redaction, or complete client coverage is already delivered.
 
-The repository tracks `.ai/intent.md` as project guidance. The proposed runtime
-areas `.ai/sessions/` and `.ai/experiments/` are ignored here; no automatic
-session recorder or data-retention service is implemented. Consumers must honor
-each project's own privacy and source-control configuration.
+The repository tracks `.ai/intent.md` as project guidance. `.ai/chats/`, the
+existing `.ai/sessions/` and `.ai/experiments/` are ignored. A local prompt
+recorder exists, but is not connected to a client or a complete session recorder;
+there is no data-retention service. See [project context](../.ai/README.md).
+Consumers must honor each project's privacy and source-control configuration.
 
 ## Planning passes and linked work
 

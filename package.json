@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test lib/tests/*.test.js",
+    "test": "npm run build && node --test lib/tests/*.test.js && node --test tests/prompt-capture.test.mjs",
     "test:live": "node tests/live-mcp.mjs",
     "test:review": "node tests/live-review.mjs",
     "test:learning": "node tests/live-learning.mjs",
