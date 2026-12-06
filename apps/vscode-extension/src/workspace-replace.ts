@@ -12,7 +12,7 @@ const MAX_PREVIEW_CHARACTERS = 50000000;
 export class WorkspaceReplace {
   private preview?: Preview;
 
-  async create(query: string, replacement: string, scope = '') {
+  async create(query: string, replacement: string, scope = '', options?: { signal?: AbortSignal; onProgress?: (scanned: number, total: number) => void }) {
     this.preview = undefined;
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace first.');
     if (!query || query.length > 1000 || replacement.length > 1000) throw new Error('Enter a search term up to 1,000 characters.');
@@ -28,7 +28,15 @@ export class WorkspaceReplace {
       const info = await stat(target.fsPath);
       pattern = info.isDirectory() ? `${prefix}/**/*` : prefix;
     }
-    const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, pattern), '**/{.git,node_modules}/**');
+    const cancelSource = new vscode.CancellationTokenSource();
+    const abort = () => cancelSource.cancel();
+    options?.signal?.addEventListener('abort', abort, { once: true });
+    let uris: vscode.Uri[];
+    try {
+      if (options?.signal?.aborted) throw new Error('Search cancelled.');
+      uris = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, pattern), '**/{.git,node_modules}/**', undefined, cancelSource.token);
+      if (options?.signal?.aborted) throw new Error('Search cancelled.');
+    } finally { options?.signal?.removeEventListener('abort', abort); cancelSource.dispose(); }
     let incomplete = false;
     const base = await realpath(folder.uri.fsPath);
     const entries: Entry[] = [];
@@ -36,7 +44,11 @@ export class WorkspaceReplace {
     let excluded = 0;
     let previewCharacters = 0;
     let totalMatches = 0;
+    let scanned = 0;
     for (const uri of uris) {
+      if (options?.signal?.aborted) throw new Error('Search cancelled.');
+      scanned++;
+      if (scanned === 1 || scanned % 100 === 0 || scanned === uris.length) options?.onProgress?.(scanned, uris.length);
       const relative = path.relative(folder.uri.fsPath, uri.fsPath).split(path.sep).join('/');
       if (prefix && relative !== prefix && !relative.startsWith(prefix + '/')) continue;
       if (relative.startsWith('.ai/sessions/') || relative.startsWith('.ai/experiments/')) { excluded++; continue; }
@@ -47,7 +59,12 @@ export class WorkspaceReplace {
         if ((await stat(uri.fsPath)).size > MAX_SIZE) { skipped++; continue; }
         const bytes = await readFile(uri.fsPath);
         if (bytes.includes(0)) { excluded++; continue; }
-        try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { excluded++; continue; }
+        let diskText: string;
+        try { diskText = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { excluded++; continue; }
+        // Open dirty documents may contain matches absent from disk. For other
+        // files avoid activating editors and language services unless needed.
+        const open = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+        if (!(open ? open.getText() : diskText).includes(query)) continue;
         const doc = await vscode.workspace.openTextDocument(uri);
         const before = doc.getText();
         if (before.length > MAX_SIZE) { skipped++; continue; }
@@ -62,6 +79,7 @@ export class WorkspaceReplace {
         if (count) { previewCharacters += before.length + afterLength; entries.push({ uri, path: relative, version: doc.version, before, after: before.split(query).join(replacement), count }); }
       } catch { skipped++; }
     }
+    if (options?.signal?.aborted) throw new Error('Search cancelled.');
     entries.sort((a, b) => a.path.localeCompare(b.path));
     const preview = this.preview = { id: randomUUID(), query, replacement, scope: prefix, entries, incomplete, skipped, excluded };
     return this.summary(preview);

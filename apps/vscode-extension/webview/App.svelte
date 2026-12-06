@@ -39,6 +39,7 @@
   let replaceDialog: HTMLDialogElement;
   let scope = '';
   let replaceBusy = false;
+  let scanProgress = '';
   let replaceError = '';
   let replacePreview: { id: string; query: string; replacement: string; incomplete: boolean; skipped: number; excluded: number; matches: number; files: {path: string; count: number}[] } | undefined;
   let replaceFile: { id: string; index: number; path: string; count: number; before: string; after: string } | undefined;
@@ -81,7 +82,7 @@
   }
   function previewReplace() {
     if (!query) { replaceError = 'Enter the text to find.'; return; }
-    replaceError = ''; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false; replaceBusy = true;
+    replaceError = ''; replacePreview = undefined; replaceFile = undefined; replaceConfirm = false; replaceBusy = true; scanProgress = 'Preparing scan…';
     send({ type: 'replacePreviewRequest', query, replacement, scope });
   }
   function chooseReplaceFile(index: number) {
@@ -143,6 +144,12 @@
         status = 'Saved to your workspace.';
       } else if (message.type === 'error' && typeof message.message === 'string') {
         saving = false; replaceBusy = false; replaceError = message.message; error = message.message;
+      } else if (message.type === 'replaceStart') {
+        query = message.query; replacement = message.replacement; scope = message.scope;
+        replaceBusy = true; replaceError = ''; scanProgress = 'Preparing scan…'; replacePreview = undefined; replaceFile = undefined;
+        await tick(); if (!replaceDialog.open) replaceDialog.showModal();
+      } else if (message.type === 'replaceProgress') {
+        scanProgress = `Scanned ${message.scanned} of ${message.total} files`;
       } else if (message.type === 'replacePreview' && message.preview) {
         replaceBusy = false; replaceError = ''; replaceConfirm = false; replacePreview = message.preview;
         query = message.preview.query; replacement = message.preview.replacement; scope = message.preview.scope;
@@ -231,11 +238,12 @@
   </main>
 </div>
 
-<dialog class="replace-dialog" bind:this={replaceDialog} on:close={() => { if (replacePreview && !replaceBusy) send({type: 'replaceCancel', id: replacePreview.id}); replacePreview = undefined; replaceFile = undefined; }} aria-labelledby="replace-title">
+<dialog class="replace-dialog" bind:this={replaceDialog} on:close={() => { if (replaceBusy) send({type: 'replaceScanCancel'}); else if (replacePreview) send({type: 'replaceCancel', id: replacePreview.id}); replacePreview = undefined; replaceFile = undefined; replaceBusy = false; }} aria-labelledby="replace-title">
   <div class="modal-heading"><div><div class="eyebrow"><span></span> WORKSPACE REVIEW</div><h2 id="replace-title">Find and replace with confidence</h2><p>Preview exact text changes across your project before anything is edited.</p></div><button class="icon-button" aria-label="Close replacement review" on:click={() => replaceDialog.close()}>×</button></div>
   <div class="replace-body">
     <div class="replace-fields"><label>Find <input bind:value={query} disabled={replaceBusy} on:input={invalidateReplace} /></label><label>Replace with <input bind:value={replacement} disabled={replaceBusy} on:input={invalidateReplace} /></label><label>Limit to file or folder <input placeholder="Entire project" bind:value={scope} disabled={replaceBusy} on:input={invalidateReplace} /></label><button class="secondary-button" disabled={replaceBusy} on:click={previewReplace}>{replaceBusy ? 'Scanning…' : 'Refresh preview'}</button></div>
-    <p class="replace-hint">Exact, case-sensitive text. Leave the scope empty for the whole project. Changes appear in the editor and are not automatically saved.</p>
+    <p class="replace-hint">Exact, case-sensitive text. Leave the scope empty for the whole project. Applied changes appear in the editor; VS Code Auto Save may save them.</p>
+    {#if replaceBusy}<p role="status">{scanProgress} <button class="ghost-button" on:click={() => send({type: 'replaceScanCancel'})}>Cancel scan</button></p>{/if}
     {#if replaceError}<div class="notice error" role="alert">{replaceError}</div>{/if}
     {#if replacePreview}
       <div class="replace-summary" role="status"><strong>{replacePreview.matches} matches</strong> across <strong>{replacePreview.files.length} files</strong>. No files changed. {#if replacePreview.excluded}<span>{replacePreview.excluded} binary, non-UTF-8, or private session files excluded.</span>{/if}{#if replacePreview.incomplete || replacePreview.skipped}<span>Scan incomplete: {replacePreview.skipped} files could not be scanned{replacePreview.incomplete ? '; a scan limit was reached' : ''}. Narrow the scope before applying.</span>{/if}</div>
@@ -293,4 +301,19 @@
   .guide-dialog{width:min(560px,92vw);padding:28px;max-height:90vh;overflow:auto}.guide-heading{display:flex;justify-content:space-between;gap:16px}.guide-heading h2{font-size:25px;letter-spacing:-.035em;margin:12px 0 6px}.guide-dialog>p{color:#adb4c5;line-height:1.7}.guide-terms{display:grid;gap:1px;border:1px solid #ffffff20;border-radius:8px;overflow:hidden}.guide-terms div{display:grid;gap:7px;background:#10151f;padding:13px}.guide-terms strong{font-size:11px;color:#a9b1c2}.guide-terms code{overflow-wrap:anywhere;white-space:pre-wrap;color:#f0eaff}.guide-callout{margin-top:18px;padding:13px;border-radius:8px;background:#26715e33;color:#b2e6d8;line-height:1.5}.guide-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
   .library-dialog{width:min(820px,92vw);padding:28px;max-height:90vh;overflow:auto}.library-link{width:100%;border:1px solid #ffffff25;background:#242639;color:#d1c5ff;border-radius:9px;padding:13px 16px;text-align:left;margin-top:14px;font-weight:650}.library-link:hover{background:#34324c}.library-link span{float:right}
   @media(max-width:850px){.workspace-grid{grid-template-columns:1fr}.topbar{padding:0 5%}main{padding:45px 5% 25px}.review-layout{grid-template-columns:1fr;max-height:none}.outline{border-right:0;border-bottom:1px solid #ffffff14;max-height:150px}.outline-list{display:none}.document-area textarea{min-height:280px}.footer-actions>span{display:none}}@media(max-width:480px){.fields{grid-template-columns:1fr}.editor-tag{display:none}.action-card{padding:18px;gap:12px}.card-icon{width:38px;height:38px;flex-basis:38px}.modal-heading,.modal-footer{padding-left:16px;padding-right:16px}.modal-meta,.review-layout,.discard{margin-left:16px;margin-right:16px}.review-dialog{width:96vw}.intro p{line-height:1.6}}
+  .replace-dialog{background:var(--vscode-editorWidget-background);color:var(--vscode-editorWidget-foreground,var(--vscode-foreground));border-color:var(--vscode-editorWidget-border,var(--vscode-contrastBorder,transparent))}
+  .replace-dialog .modal-heading p,.replace-dialog .replace-hint,.replace-dialog .replace-fields label,.replace-dialog .replace-layout nav strong,.replace-dialog .replace-layout nav small{color:var(--vscode-descriptionForeground)}
+  .replace-dialog .replace-fields input{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border-color:var(--vscode-input-border,var(--vscode-contrastBorder,transparent))}
+  .replace-dialog .replace-summary{background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);border:1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,transparent))}
+  .replace-dialog .replace-summary span{color:var(--vscode-editorWarning-foreground)}
+  .replace-dialog .replace-layout{border-color:var(--vscode-panel-border,var(--vscode-contrastBorder,transparent))}
+  .replace-dialog .replace-layout nav{background:var(--vscode-sideBar-background);color:var(--vscode-sideBar-foreground)}
+  .replace-dialog .replace-layout nav button{color:var(--vscode-sideBar-foreground)}
+  .replace-dialog .replace-layout nav button.selected{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground)}
+  .replace-dialog .compare pre{background:var(--vscode-diffEditor-removedTextBackground);color:var(--vscode-editor-foreground);border-color:var(--vscode-diffEditor-removedLineBackground)}
+  .replace-dialog .compare>div+div pre{background:var(--vscode-diffEditor-insertedTextBackground);border-color:var(--vscode-diffEditor-insertedLineBackground)}
+  .replace-dialog .primary-button{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
+  .replace-dialog .primary-button:hover{background:var(--vscode-button-hoverBackground)}
+  .replace-dialog .secondary-button,.replace-dialog .ghost-button{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-color:var(--vscode-contrastBorder,transparent)}
+  .replace-dialog .icon-button{color:var(--vscode-foreground);border-color:var(--vscode-contrastBorder,transparent)}
 </style>

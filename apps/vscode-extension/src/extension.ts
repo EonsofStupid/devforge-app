@@ -31,6 +31,8 @@ export class DevForgeHost implements vscode.Disposable {
   private readonly standaloneWorkspaceReplace = new WorkspaceReplace();
   private readonly diffContent = new Map<string, string>();
   private pendingReplace?: Awaited<ReturnType<WorkspaceReplace['create']>>;
+  private replaceScan?: AbortController;
+  private pendingReplaceStart?: { query: string; replacement: string; scope: string };
   private replaceOutcome: Record<string, unknown> = { status: 'idle' };
   private readonly pairing: BridgePairing;
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -212,11 +214,22 @@ export class DevForgeHost implements vscode.Disposable {
   }
 
   async previewWorkspaceReplace(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
+    if (this.replaceScan) throw new Error('A preview is already scanning. Cancel it before starting another.');
+    const controller = this.replaceScan = new AbortController();
     this.diffContent.clear();
-    const preview = await this.workspaceReplace.create(query, replacement, scope);
+    this.pendingReplaceStart = { query, replacement, scope };
+    let preview: Awaited<ReturnType<WorkspaceReplace['create']>>;
+    try {
+      await this.openExperience();
+      if (this.ready) { this.post({ type: 'replaceStart', ...this.pendingReplaceStart }); this.pendingReplaceStart = undefined; }
+      preview = await this.workspaceReplace.create(query, replacement, scope, { signal: controller.signal, onProgress: (scanned, total) => this.post({ type: 'replaceProgress', scanned, total }) });
+    } finally {
+      if (this.replaceScan === controller) this.replaceScan = undefined;
+      this.pendingReplaceStart = undefined;
+    }
+    if (controller.signal.aborted) throw new Error('Search cancelled.');
     this.pendingReplace = preview;
     this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
-    await this.openExperience();
     if (this.ready) { this.post({ type: 'replacePreview', preview }); this.pendingReplace = undefined; }
     return this.replaceOutcome;
   }
@@ -238,7 +251,7 @@ export class DevForgeHost implements vscode.Disposable {
     const nonce = randomBytes(16).toString('hex');
     panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
     panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
-    panel.onDidDispose(() => { this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; const id = this.replaceOutcome.previewId; if (typeof id === 'string' && this.workspaceReplace.cancel(id)) this.replaceOutcome = { status: 'cancelled', previewId: id }; this.pendingReplace = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+    panel.onDidDispose(() => { this.replaceScan?.abort(); this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; const id = this.replaceOutcome.previewId; if (typeof id === 'string' && this.workspaceReplace.cancel(id)) this.replaceOutcome = { status: 'cancelled', previewId: id }; this.pendingReplace = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
   }
 
   async showLearning(interactionId: string): Promise<void> {
@@ -332,6 +345,7 @@ export class DevForgeHost implements vscode.Disposable {
         if (this.current) this.post({ type: 'document', ...this.current });
         if (this.pendingLearning) { this.post({ type: 'learning', interaction: getInteraction(this.pendingLearning) }); this.pendingLearning = undefined; }
         for (const guide of this.pendingGuides.splice(0)) this.post({ type: 'searchGuide', ...guide });
+        if (this.pendingReplaceStart) this.post({ type: 'replaceStart', ...this.pendingReplaceStart });
         if (this.pendingReplace) { this.post({ type: 'replacePreview', preview: this.pendingReplace }); this.pendingReplace = undefined; }
       } else if (msg.type === 'openDocument') {
         if (this.current || this.pending || this.openingReview) throw new Error('Finish or close the current review first.');
@@ -381,6 +395,8 @@ export class DevForgeHost implements vscode.Disposable {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
         try { this.replaceOutcome = { ...this.replaceOutcome, ...await this.workspaceReplace.apply(msg.id), previewId: msg.id }; this.post({ type: 'replaceApplied', outcome: this.replaceOutcome }); }
         catch (error) { this.replaceOutcome = { status: 'conflict', previewId: msg.id }; throw error; }
+      } else if (msg.type === 'replaceScanCancel') {
+        this.replaceScan?.abort();
       } else if (msg.type === 'replaceCancel') {
         if (typeof msg.id !== 'string') throw new Error('Invalid preview.');
         if (this.workspaceReplace.cancel(msg.id)) this.replaceOutcome = { status: 'cancelled', previewId: msg.id };
