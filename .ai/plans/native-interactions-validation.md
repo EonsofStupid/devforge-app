@@ -18,7 +18,7 @@ prove a person saw or clicked the notification. The current internal view is
 bounded diagnostic history, not replay, an experiment harness or a durable run
 checkpoint. There is no verified token saving or baseline configuration.
 
-**P0 privacy gap:** `apps/vscode-extension/src/workspace-replace.ts` explicitly
+**P0 privacy gap identified at revision `e087da1`:** `apps/vscode-extension/src/workspace-replace.ts` explicitly
 excludes `.ai/sessions/` and `.ai/experiments/`, but not `.ai/chats/`. VS Code
 settings or ignore behavior may also affect discovery; they are not a reliable
 substitute for an explicit private-data boundary. Do not perform project-wide
@@ -29,6 +29,12 @@ explicit scopes, case and junction/symlink variants as appropriate to the host.
 Test exclusions for all scan and revalidation paths and ensure private files
 are not returned in previews, counts or diagnostic payloads. Record what was
 actually tested on each platform; do not promise complete OS isolation.
+
+Implementation in progress after `e087da1`: the custom scanner checks private
+areas and canonical targets before preview, progress reporting, and application;
+the native-search request rejects explicitly scoped private paths. Native
+VS Code search itself uses VS Code's exclusions, not this scanner policy.
+Windows host integration is being verified; this is not an OS isolation guarantee.
 
 ## What you can inspect now
 

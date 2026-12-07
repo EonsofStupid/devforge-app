@@ -13,7 +13,11 @@ For example, pass this as the tool arguments to `ide_execute_intent`:
 
 The host opens its existing workspace-file review, waits for the developer's
 save or cancellation, and returns its compact outcome. `find_replace` routes
-to the guided search modal; `learn` routes to a known learning item. The router
+directly to VS Code's native workspace search with an optional relative file or
+folder scope; `learn` routes to a known learning item. Search returns `requested`,
+with results unavailable and replacement not applied. It does not prove the user
+has reviewed, approved, changed, or saved anything. The optional guide and
+DevForge custom preview remain separately callable. The router
 returns unsupported for semantic rename and import-aware file moves; it does
 not substitute literal text replacement or a raw move. The router does not
 interpret free-form text or bypass trust and workspace checks.

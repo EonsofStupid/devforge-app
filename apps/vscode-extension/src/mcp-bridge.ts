@@ -7,7 +7,7 @@ import { intentSchema, routeIntent } from '../../../packages/capabilities/router
 import { modelRouteSchema, routeModel } from '../../../packages/capabilities/model-router.js';
 import { documentSignalSchema } from '../../../packages/interaction/document-signal.js';
 
-const ROUTABLE_TOOLS = new Set(['ide_review_workspace_file', 'ide_show_learning', 'ide_guide_find_replace']);
+const ROUTABLE_TOOLS = new Set(['ide_review_workspace_file', 'ide_show_learning', 'ide_find_replace']);
 
 /** Host boundary is independent of the MCP transport and model provider. */
 export interface BridgeHost {
@@ -23,7 +23,7 @@ export interface BridgeHost {
   reviewDocument(uri: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
   reviewWorkspaceFile(filePath: string, workspace?: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number }>;
   listReviewDocuments(workspace?: string): Promise<{ workspace: string; files: string[]; truncated: boolean }>;
-  searchInWorkspace(query: string, replacement?: string): Promise<{ status: 'shown' }>;
+  searchInWorkspace(query: string, replacement?: string, scope?: string): Promise<{ status: 'shown' }>;
   references(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
 }
 
@@ -31,7 +31,7 @@ type ToolResult = Record<string, unknown>;
 function result(value: ToolResult) { return { content: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredContent: value, isError: value.status === 'error' }; }
 function createMcp(host: BridgeHost): McpServer {
   const server = new McpServer({ name: 'devforge-ide', version: '0.1.0' });
-  server.registerTool('ide_preview_workspace_replace', { description: 'Preview a literal workspace replacement in DevForge inside VS Code. The local user reviews and decides whether to apply it. Poll ide_workspace_replace_status using requestId; no files change on this call.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
+  server.registerTool('ide_preview_workspace_replace', { description: 'Optional DevForge custom literal replacement preview. This scans files separately and does not share all native VS Code search semantics. For native Find and Replace use ide_find_replace. The local user reviews before any apply; no files change on this call.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
     if (!host.requestWorkspaceReplace) return result({ status: 'unsupported' });
     try { return result(await host.requestWorkspaceReplace(query, replacement, scope)); } catch { return result({ status: 'error', code: 'unavailable' }); }
   });
@@ -72,7 +72,7 @@ function createMcp(host: BridgeHost): McpServer {
       switch (route.intent) {
         case 'review_document': return result({ ...await host.reviewWorkspaceFile(route.arguments.path, route.arguments.workspace, route.arguments.purpose), route: route.tool });
         case 'learn': await host.showLearning(route.arguments.interactionId); return result({ status: 'requested', route: route.tool });
-        case 'find_replace': await host.showSearchGuide(route.arguments.query, route.arguments.replacement); return result({ status: 'requested', route: route.tool });
+        case 'find_replace': await host.searchInWorkspace(route.arguments.query, route.arguments.replacement, route.arguments.scope); return result({ status: 'requested', route: route.tool, results: 'unavailable', replacement: 'not_applied' });
       }
     } catch { return result({ status: 'error', code: 'unavailable', route: route.tool }); }
   });
@@ -82,8 +82,8 @@ function createMcp(host: BridgeHost): McpServer {
   server.registerTool('ide_show_learning', { description: 'Request a built-in DidYouKnow factoid or KnowledgeDrop in the DevForge interface. Does not execute an IDE action.', inputSchema: z.object({ interactionId: z.enum(['did-you-know.undo', 'did-you-know.semantic-rename', 'knowledge-drop.find-replace', 'knowledge-drop.review-document']) }).strict() }, async ({ interactionId }) => {
     try { await host.showLearning(interactionId); return result({ status: 'requested', interactionId }); } catch { return result({ status: 'error', code: 'unavailable' }); }
   });
-  server.registerTool('ide_find_replace', { description: 'Open VS Code native workspace search with a case-sensitive literal query and optional replacement. Respects VS Code ignore and exclusion settings. The user reviews and decides in VS Code. Returns shown only: the search results and replacement outcome are not available to this tool, and no replacement is applied by the request.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
-    try { return result(await host.searchInWorkspace(query, replacement)); } catch { return result({ status: 'error', code: 'unavailable', message: 'The IDE could not open workspace search.' }); }
+  server.registerTool('ide_find_replace', { description: 'Request VS Code native Find and Replace with a case-sensitive literal query, optional replacement, and optional project-relative file or folder. Uses VS Code search and its ignore settings; the user reviews results and decides in VS Code. The request does not edit, grant approval, read results, or verify completion.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional(), scope: z.string().min(1).max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
+    try { await host.searchInWorkspace(query, replacement, scope); return result({ status: 'requested', surface: 'vscode_native_search', results: 'unavailable', replacement: 'not_applied' }); } catch { return result({ status: 'error', code: 'unavailable', message: 'The IDE could not open workspace search.' }); }
   });
   server.registerTool('ide_guide_find_replace', { description: 'Present a guided Find and Replace example to the developer. They choose whether to open native search; this request does not replace text or confirm completion.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000).optional() }).strict() }, async ({ query, replacement }) => {
     try { await host.showSearchGuide(query, replacement); return result({ status: 'requested' }); } catch { return result({ status: 'error', code: 'unavailable', message: 'The search guide could not be presented.' }); }

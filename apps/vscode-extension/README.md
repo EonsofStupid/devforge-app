@@ -1,6 +1,6 @@
 # DevForge extension
 
-**Search review:** `DevForge: Find and Replace` opens VS Code's native Find and Replace. The `ide_find_replace` MCP tool opens native search with a literal query and optional replacement; the user reviews in VS Code, and the tool does not apply or verify changes. The DevForge text preview remains available and uses a separate scanner and VS Code workspace edits; it does not share all native search semantics and can be slow on large projects. Each file in that preview can be opened in VS Code's native diff editor. The separate browser guide remains an explicit option.
+**Search review:** `DevForge: Find and Replace` opens VS Code's native Find and Replace. The `ide_find_replace` MCP tool and structured `find_replace` intent request native search with a literal query, optional replacement, and optional project-relative file or folder. The user reviews in VS Code; these requests do not apply changes or return native results. Native search follows VS Code's own exclusion and ignore settings; it does not inherit the custom preview's private-data policy. The DevForge text preview remains available and uses a separate scanner and VS Code workspace edits; it does not share all native search semantics and can be slow on large projects. Each file in that preview can be opened in VS Code's native diff editor. The separate browser guide remains an explicit option.
 
 Install the VSIX in VS Code using **Extensions: Install from VSIX…**. Open a
 trusted workspace, then run **DevForge: Open Workspace** from the command
@@ -72,8 +72,10 @@ Build the separate internal VSIX with `npm run vscode:package:internal`. Install
 it into a separate VS Code profile or disable the customer extension first: both
 builds register the same normal DevForge commands. In the internal build, run
 **DevForge Internal: Open Workflow Diagnostics** to inspect editor-hosted
-search-and-replace events. The workspace-local VS Code state keeps at most 200
-events without search text, source, or paths. This is diagnostic history, not a
+search-and-replace events. A SQLite database in VS Code's local workspace storage
+keeps at most 200 events without search text, source, or paths when the extension
+host supports `node:sqlite`. If unavailable, the view says history is in memory.
+Earlier workspace-state records are left untouched and are not imported. This is diagnostic history, not a
 durable workflow checkpoint or proof that a user saw a view. Tokens and cost are
 not measured. Resumed workflows are not implemented.
 The first deterministic native nudge warns when an editor-hosted replacement
@@ -82,6 +84,13 @@ review the preview, dismiss it, or hide this warning for the workspace. Reset
 the preference with **DevForge: Reset Review Preferences**. The internal view
 records the request and eventual outcome when available; requesting a VS Code
 notification is not proof the person saw it. Other nudge rules remain unimplemented.
+
+The internal command **DevForge Internal: Replay Preview Guidance** lets you
+select a previously recorded, sanitized preview signal and compare what the
+current incomplete-preview rule would do with guidance enabled or suppressed.
+It is a deterministic simulation: it does not show the original prompt, edit
+files, invoke an agent, measure tokens, or establish a measured baseline. Only
+preview signals recorded by this version are available to replay.
 
 `ui_review_instruction` asks the developer to review a proposed workspace rule
 or memory. The separate window shows its scope and text, allows editing, and
@@ -146,8 +155,8 @@ VS Code process restart are not yet verified.
 Search is case-sensitive literal text only, and scans workspace files of up
 to 10 MB each. Previewing is bounded to 10,000 matches and 50 million characters
 of affected before/after text. `.git`,
-`node_modules`, binary, non-UTF-8 and private `.ai`
-session/experiment files are excluded. If a scan hits its limit or encounters
+`node_modules`, binary, non-UTF-8 and private `.ai` chat, session, run and
+experiment files are excluded. If a scan hits its limit or encounters
 an inaccessible or oversized file, application is disabled; narrow the scope.
 No regex, semantic rename, individual-match selection, benchmark, or guarantee
 of unsaved-file persistence is provided. An editor document changed since the

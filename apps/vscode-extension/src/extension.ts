@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -11,6 +11,7 @@ import { BridgePairing } from './bridge-pairing.js';
 import { WorkspaceReplace } from './workspace-replace.js';
 import { WorkflowDiagnostics } from './devtools/workflow-diagnostics.js';
 import { previewNudge } from '../../../packages/interaction/preview-nudge.js';
+import { isPrivateWorkspacePath } from './private-workspace.js';
 
 declare const DEVFORGE_INTERNAL: boolean;
 
@@ -211,14 +212,27 @@ export class DevForgeHost implements vscode.Disposable {
     return safe;
   }
 
-  async searchInWorkspace(query: string, replacement?: string): Promise<{status: 'shown'}> {
+  async searchInWorkspace(query: string, replacement?: string, scope?: string): Promise<{status: 'shown'}> {
     if (!vscode.workspace.isTrusted) throw new Error('Trust the workspace before using DevForge.');
     if (!query || query.length > 4096 || (replacement?.length ?? 0) > 4096) throw new Error('Enter a search term of at most 4096 characters.');
     if (!vscode.workspace.workspaceFolders?.length) throw new Error('Open a project before searching.');
+    if (replacement !== undefined && vscode.workspace.getConfiguration('search').get<string>('mode', 'view') !== 'view') throw new Error('Native replace with supplied text requires VS Code search mode set to view.');
     // VS Code resolves ${...} in command arguments. Reject these sequences so
     // an assistant cannot substitute environment variables or configuration.
-    if (query.includes('${') || replacement?.includes('${')) throw new Error('Variable expressions are not supported in search terms.');
-    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, triggerSearch: true, isRegex: false, isCaseSensitive: true, useExcludeSettingsAndIgnoreFiles: true });
+    if (query.includes('${') || replacement?.includes('${') || scope?.includes('${')) throw new Error('Variable expressions are not supported in search terms.');
+    let filesToInclude: string | undefined;
+    if (scope) {
+      const folder = this.workspaceFolder();
+      const parts = scope.replace(/\\/g, '/').split('/');
+      if (scope.length > 1000 || path.isAbsolute(scope) || /^[a-z]:/i.test(scope) || parts.some(part => !part || part === '.' || part === '..' || /[*?{}\[\],]/.test(part))) throw new Error('Choose a project-relative file or folder.');
+      if (isPrivateWorkspacePath(parts.join('/'))) throw new Error('Private DevForge data is outside search scope.');
+      const [base, target] = await Promise.all([realpath(folder.uri.fsPath), realpath(vscode.Uri.joinPath(folder.uri, ...parts).fsPath)]);
+      const relative = path.relative(base, target);
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error('Choose a file or folder within the project.');
+      if (isPrivateWorkspacePath(relative)) throw new Error('Private DevForge data is outside search scope.');
+      filesToInclude = parts.join('/') + ((await stat(target)).isDirectory() ? '/**' : '');
+    }
+    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, ...(filesToInclude ? { filesToInclude, showIncludesExcludes: true } : {}), triggerSearch: true, isRegex: false, isCaseSensitive: true, useExcludeSettingsAndIgnoreFiles: true });
     return { status: 'shown' }; // opening native search is not replacement execution
   }
 
@@ -243,7 +257,7 @@ export class DevForgeHost implements vscode.Disposable {
     }
     if (controller.signal.aborted) throw new Error('Search cancelled.');
     if (this.diagnosticRun) this.diagnosticRun.previewId = preview.id;
-    this.traceWorkflow('Preview completeness gate', preview.incomplete || preview.skipped ? 'blocked: incomplete' : 'passed');
+    if (this.diagnosticRun) this.diagnostics?.record(this.diagnosticRun.id, 'Preview completeness gate', preview.incomplete || preview.skipped ? 'blocked: incomplete' : 'passed', this.diagnosticRun.started, { type: 'workspace.replace.preview', version: 1, incomplete: preview.incomplete, skipped: preview.skipped });
     this.traceWorkflow('Preview', 'ready for review');
     this.pendingReplace = preview;
     this.replaceOutcome = { status: 'awaiting_review', previewId: preview.id, files: preview.files.length, matches: preview.matches, affected: preview.files.slice(0, 100), truncated: preview.files.length > 100, incomplete: preview.incomplete, skipped: preview.skipped, excluded: preview.excluded };
@@ -279,6 +293,7 @@ export class DevForgeHost implements vscode.Disposable {
     if (this.diagnosticRun) this.diagnostics?.record(this.diagnosticRun.id, phase, outcome, this.diagnosticRun.started);
   }
   openWorkflowDiagnostics(): void { this.diagnostics?.open(); }
+  async replayPreviewGuidance(): Promise<void> { await this.diagnostics?.replay(); }
   workspaceReplaceStatus(id: string): Record<string, unknown> {
     return this.replaceOutcome.previewId === id ? { ...this.replaceOutcome, requestId: id } : { status: 'unknown', requestId: id };
   }
@@ -298,6 +313,14 @@ export class DevForgeHost implements vscode.Disposable {
     panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} data:; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; connect-src 'none';"><link rel="stylesheet" href="${css}"><title>DevForge</title></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
     panel.webview.onDidReceiveMessage(message => { void this.onMessage(message); }, undefined, this.context.subscriptions);
     panel.onDidDispose(() => { this.replaceScan?.abort(); this.panel = undefined; this.ready = false; this.current = undefined; this.pendingLearning = undefined; this.pendingGuides = []; const id = this.replaceOutcome.previewId; if (typeof id === 'string' && this.workspaceReplace.cancel(id)) this.replaceOutcome = { status: 'cancelled', previewId: id }; this.pendingReplace = undefined; this.finish({ status: 'cancelled', message: 'Review closed.' }); }, undefined, this.context.subscriptions);
+    // VS Code owns the floating window, including minimize, focus and theme.
+    // Only move the active panel: never move an unrelated editor after a focus change.
+    if (panel.active) {
+      try { await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow'); }
+      catch { void vscode.window.showWarningMessage('DevForge could not open a separate window. You can move the DevForge tab into a new window from its tab menu.'); }
+    } else {
+      void vscode.window.showInformationMessage('Move the DevForge tab into a new window from its tab menu to review it separately.');
+    }
   }
 
   async showLearning(interactionId: string): Promise<void> {
@@ -469,6 +492,7 @@ export class DevForgeHost implements vscode.Disposable {
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
   const host = new DevForgeHost(context);
   if (DEVFORGE_INTERNAL) context.subscriptions.push(vscode.commands.registerCommand('devforge.internal.openWorkflows', () => host.openWorkflowDiagnostics()));
+  if (DEVFORGE_INTERNAL) context.subscriptions.push(vscode.commands.registerCommand('devforge.internal.replayPreview', () => host.replayPreviewGuidance()));
   const bridge = host.bridge;
   const indicator = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
   indicator.command = 'devforge.startBridge';

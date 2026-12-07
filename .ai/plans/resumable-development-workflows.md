@@ -3,7 +3,7 @@
 Status: implementation plan, not a claim that the planned features exist.
 Implementation note: an internal VSIX now includes a VS Code-hosted diagnostic
 view for the editor search/replace preview and apply lifecycle. It records a
-bounded, workspace-scoped history through VS Code workspace state. This is not a
+bounded, workspace-scoped SQLite diagnostic history when the host supports it. This is not a
 durable workflow engine, does not restore reviews after restart, and does not
 implement general nudge orchestration, provider execution, token accounting or
 handoff. A first native nudge is requested for an incomplete editor preview.
@@ -85,9 +85,14 @@ Store each artifact's identity and provenance, not just a model summary. A
 checkpoint must distinguish `unknown` from empty. Do not store credentials or
 raw source text in diagnostic events by default.
 
-Before any implementation of persistence, evaluate local SQLite versus an
-append-only journal with atomic snapshots; choose and document one based on
-cross-platform packaging, locking, recovery, migration and concurrency tests.
+The selected initial local store is SQLite, behind a replaceable storage
+interface; RRFlow is a future replacement and has not been integrated or
+validated here. The internal diagnostic-history slice uses SQLite in VS Code's
+workspace storage when the host supplies `node:sqlite`; it is not the durable
+workflow engine and does not restore approvals or operations. Older VS Code
+hosts may lack that runtime module; report local history as unavailable rather
+than silently downloading a dependency. Full workflow persistence still needs
+cross-platform packaging, recovery, migration and concurrency tests.
 The intended project-local runtime home is `.ai/runs/`, separate from raw
 `.ai/chats/` and tracked guidance. Ignore runtime records before creating them;
 retention, deletion, access, backups and sharing must be explicit. The data

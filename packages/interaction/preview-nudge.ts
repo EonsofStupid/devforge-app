@@ -17,3 +17,10 @@ export function previewNudge(input: unknown) {
     actions: ['Review preview', 'Do not show again'] as const
   } };
 }
+
+/** Evaluate one sanitized recorded signal without calling a host or applying changes. */
+export function replayPreviewNudge(input: unknown, suppressed: boolean) {
+  const result = previewNudge(input);
+  if (result.status !== 'requested') return result.status;
+  return suppressed ? 'suppressed' as const : 'would_request' as const;
+}

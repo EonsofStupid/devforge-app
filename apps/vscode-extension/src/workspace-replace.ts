@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { realpath, stat, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { isPrivateWorkspacePath as isPrivate } from './private-workspace.js';
 
 type Entry = { uri: vscode.Uri; path: string; version: number; before: string; after: string; count: number };
 type Preview = { id: string; query: string; replacement: string; scope: string; entries: Entry[]; incomplete: boolean; skipped: number; excluded: number };
@@ -22,9 +23,13 @@ export class WorkspaceReplace {
     const parts = scope.replace(/\\/g, '/').split('/').filter(Boolean);
     if (scope.startsWith('/') || /^[a-z]:/i.test(scope) || parts.some(p => p === '..' || p === '.' || /[*?{}\[\]]/.test(p))) throw new Error('Use a project-relative file or folder path.');
     const prefix = parts.join('/');
+    if (isPrivate(prefix)) throw new Error('Private DevForge data is outside search scope.');
+    const base = await realpath(folder.uri.fsPath);
     let pattern = '**/*';
     if (prefix) {
       const target = vscode.Uri.joinPath(folder.uri, ...parts);
+      const resolved = await realpath(target.fsPath);
+      if (isPrivate(path.relative(base, resolved))) throw new Error('Private DevForge data is outside search scope.');
       const info = await stat(target.fsPath);
       pattern = info.isDirectory() ? `${prefix}/**/*` : prefix;
     }
@@ -38,24 +43,38 @@ export class WorkspaceReplace {
       if (options?.signal?.aborted) throw new Error('Search cancelled.');
     } finally { options?.signal?.removeEventListener('abort', abort); cancelSource.dispose(); }
     let incomplete = false;
-    const base = await realpath(folder.uri.fsPath);
     const entries: Entry[] = [];
     let skipped = 0;
     let excluded = 0;
-    let previewCharacters = 0;
-    let totalMatches = 0;
-    let scanned = 0;
+    // Filter private paths before reporting progress totals, including aliases
+    // resolving to a private directory. Re-resolve before reading and applying.
+    const candidates: vscode.Uri[] = [];
     for (const uri of uris) {
       if (options?.signal?.aborted) throw new Error('Search cancelled.');
-      scanned++;
-      if (scanned === 1 || scanned % 100 === 0 || scanned === uris.length) options?.onProgress?.(scanned, uris.length);
       const relative = path.relative(folder.uri.fsPath, uri.fsPath).split(path.sep).join('/');
-      if (prefix && relative !== prefix && !relative.startsWith(prefix + '/')) continue;
-      if (relative.startsWith('.ai/sessions/') || relative.startsWith('.ai/experiments/')) { excluded++; continue; }
+      if (isPrivate(relative)) continue;
       try {
         const resolved = await realpath(uri.fsPath);
         const rel = path.relative(base, resolved);
         if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) { skipped++; continue; }
+        if (!isPrivate(rel)) candidates.push(uri);
+      } catch { skipped++; }
+    }
+    let previewCharacters = 0;
+    let totalMatches = 0;
+    let scanned = 0;
+    for (const uri of candidates) {
+      if (options?.signal?.aborted) throw new Error('Search cancelled.');
+      scanned++;
+      if (scanned === 1 || scanned % 100 === 0 || scanned === candidates.length) options?.onProgress?.(scanned, candidates.length);
+      const relative = path.relative(folder.uri.fsPath, uri.fsPath).split(path.sep).join('/');
+      if (prefix && relative !== prefix && !relative.startsWith(prefix + '/')) continue;
+      if (isPrivate(relative)) continue;
+      try {
+        const resolved = await realpath(uri.fsPath);
+        const rel = path.relative(base, resolved);
+        if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) { skipped++; continue; }
+        if (isPrivate(rel)) continue;
         if ((await stat(uri.fsPath)).size > MAX_SIZE) { skipped++; continue; }
         const bytes = await readFile(uri.fsPath);
         if (bytes.includes(0)) { excluded++; continue; }
@@ -120,6 +139,7 @@ export class WorkspaceReplace {
     for (const e of selected) {
       const target = await realpath(e.uri.fsPath); const rel = path.relative(base, target);
       if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error('A file is no longer inside the project. Preview again.');
+      if (isPrivate(rel)) throw new Error('Private DevForge data is outside search scope.');
       const doc = await vscode.workspace.openTextDocument(e.uri);
       if (doc.version !== e.version || doc.getText() !== e.before) throw new Error(`${e.path} changed since the preview. Preview again.`);
       docs.push(doc);

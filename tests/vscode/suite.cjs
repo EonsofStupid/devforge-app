@@ -12,6 +12,7 @@ exports.run = async function run() {
   assert.ok(api && typeof api.openExperience === 'function', 'Extension exposes real host operations');
   const commands = await vscode.commands.getCommands(true);
   assert.equal(commands.includes('devforge.internal.openWorkflows'), internal, 'Internal command exists only in the internal build');
+  assert.equal(commands.includes('devforge.internal.replayPreview'), internal, 'Replay exists only in the internal build');
   assert.ok(commands.includes('devforge.open'), 'DevForge open command is registered');
   assert.ok(commands.includes('devforge.reviewFile'), 'DevForge document review command is registered');
   assert.ok(commands.includes('devforge.standaloneGuide'), 'Standalone guide command is registered');
@@ -36,6 +37,43 @@ exports.run = async function run() {
   assert.match(document.getText(), /Saved via DevForge/);
   const fs = require('node:fs/promises');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Native save persisted to disk');
+  {
+    // One real VS Code-hosted flow proves previews and apply ignore private project data,
+    // including explicit paths and a junction alias resolving into that data.
+    const workspace = process.env.DEVFORGE_TEST_WORKSPACE;
+    const privateDir = path.join(workspace, '.ai', 'chats');
+    await fs.mkdir(privateDir, { recursive: true });
+    const privateFile = path.join(privateDir, 'session.txt');
+    await fs.writeFile(privateFile, 'private-flow-sentinel');
+    for (const area of ['sessions', 'experiments', 'runs']) {
+      await fs.mkdir(path.join(workspace, '.ai', area), { recursive: true });
+      await fs.writeFile(path.join(workspace, '.ai', area, 'record.txt'), 'private-flow-sentinel');
+    }
+    const publicFile = path.join(workspace, 'public-flow.txt');
+    await fs.writeFile(publicFile, 'private-flow-sentinel');
+    const alias = path.join(workspace, 'chat-alias');
+    await fs.symlink(privateDir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    let privateProgress = false;
+    const privateParent = await api.workspaceReplace.create('private-flow-sentinel', 'changed', '.ai', { onProgress: () => { privateProgress = true; } });
+    assert.equal(privateParent.matches, 0);
+    assert.equal(privateProgress, false, 'Private files are excluded before progress totals');
+    const preview = await api.previewWorkspaceReplace('private-flow-sentinel', 'public-change');
+    assert.deepEqual(preview.affected.map(file => file.path), ['public-flow.txt']);
+    assert.equal(preview.matches, 1, 'Private match must not affect reported matches');
+    await assert.rejects(() => api.workspaceReplace.create('private-flow-sentinel', 'changed', '.ai/chats/session.txt'), /Private DevForge data/);
+    for (const area of ['sessions', 'experiments', 'runs']) await assert.rejects(() => api.workspaceReplace.create('private-flow-sentinel', 'changed', `.ai/${area}`), /Private DevForge data/);
+    await assert.rejects(() => api.workspaceReplace.create('private-flow-sentinel', 'changed', 'chat-alias'), /Private DevForge data/);
+    await assert.rejects(() => api.searchInWorkspace('private-flow-sentinel', 'changed', '.ai/chats'), /Private DevForge data/);
+    await assert.rejects(() => api.searchInWorkspace('private-flow-sentinel', 'changed', 'chat-alias'), /Private DevForge data/);
+    if (process.platform === 'win32') await assert.rejects(() => api.workspaceReplace.create('private-flow-sentinel', 'changed', '.AI/CHATS'), /Private DevForge data/);
+    // Explicit rejected requests invalidate old previews; obtain a fresh approval target.
+    const fresh = await api.previewWorkspaceReplace('private-flow-sentinel', 'public-change');
+    await api.onMessage({ type: 'replaceApply', id: fresh.previewId });
+    assert.equal(api.workspaceReplaceStatus(fresh.previewId).status, 'applied');
+    const publicDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(publicFile));
+    assert.equal(publicDoc.getText(), 'public-change');
+    assert.equal(await fs.readFile(privateFile, 'utf8'), 'private-flow-sentinel');
+  }
   assert.equal((await api.reviewDocument(document.uri.toString())).status, 'busy', 'An open review cannot be replaced by an agent');
   await api.onMessage({ type: 'closeReview' });
   const listing = await api.listReviewDocuments();
@@ -50,6 +88,9 @@ exports.run = async function run() {
   const search = await api.searchInWorkspace('Saved via DevForge', 'Updated');
   assert.equal(search.status, 'shown', 'Opens the native workspace search UI without applying changes');
   assert.match(document.getText(), /Saved via DevForge/, 'Opening native search does not edit the document');
+  assert.equal((await api.searchInWorkspace('Saved via DevForge', 'Updated', 'plan.md')).status, 'shown', 'Native search accepts a workspace file scope');
+  await assert.rejects(() => api.searchInWorkspace('value', 'value', '../outside'), /project-relative/);
+  await assert.rejects(() => api.searchInWorkspace('value', 'value', '${env:SECRET}'), /Variable expressions/);
   await assert.rejects(() => api.searchInWorkspace('${env:SECRET}', 'value'), /Variable expressions/);
   await assert.rejects(() => api.searchInWorkspace('value', '${env:SECRET}'), /Variable expressions/);
   {
@@ -197,6 +238,10 @@ exports.run = async function run() {
     const outcome = await callTool(73, 'ide_workspace_replace_status', { requestId: started.requestId });
     assert.equal(outcome.status, 'applied'); assert.equal(outcome.affected[0].path, 'second.md');
     if (internal) {
+      await api.diagnostics.ready;
+      await api.diagnostics.writeQueue;
+      assert.equal(api.diagnostics.storageStatus, 'Local SQLite history', 'Actual extension host opens local SQLite');
+      assert.ok(api.diagnostics.store.recent(200).some(event => event.phase === 'Apply result'), 'Real operation evidence is saved in SQLite');
       await vscode.commands.executeCommand('devforge.internal.openWorkflows');
       const html = api.diagnostics.panel.webview.html;
       assert.match(html, /Workflow diagnostics/);
@@ -211,6 +256,8 @@ exports.run = async function run() {
         assert.ok(blocked.skipped > 0, 'Actual scan reports the oversized file as skipped');
         assert.match(api.diagnostics.panel.webview.html, /Incomplete preview nudge/, 'Real incomplete preview requests the native nudge');
         assert.match(api.diagnostics.panel.webview.html, /requested from VS Code/);
+        const recorded = api.diagnostics.events.findLast(event => event.signal?.type === 'workspace.replace.preview');
+        assert.deepEqual(recorded.signal, { type: 'workspace.replace.preview', version: 1, incomplete: false, skipped: blocked.skipped }, 'Replay uses the sanitized facts from the real scan');
         await assert.rejects(() => api.workspaceReplace.apply(blocked.previewId), /incomplete or empty/);
       } finally { await fs.unlink(oversized); }
     }
@@ -232,10 +279,14 @@ exports.run = async function run() {
   const guideResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ide_guide_find_replace', arguments: { query: 'Saved via DevForge', replacement: 'Updated' } } }) });
   const guideResult = await guideResponse.json();
   assert.equal(guideResult.result.structuredContent.status, 'requested', 'Guided search request reached the real extension host');
-  const routedResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'Saved via DevForge', replacement: 'Updated' } } } }) });
+  const beforeNativeRequest = document.getText();
+  const routedResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'Saved via DevForge', replacement: 'Updated', scope: 'plan.md' } } } }) });
   const routedResult = (await routedResponse.json()).result.structuredContent;
   assert.equal(routedResult.status, 'requested', 'Structured intent reaches the actual VS Code host');
-  assert.equal(routedResult.route, 'ide_guide_find_replace');
+  assert.equal(routedResult.route, 'ide_find_replace');
+  assert.equal(routedResult.results, 'unavailable');
+  assert.equal(routedResult.replacement, 'not_applied');
+  assert.equal(document.getText(), beforeNativeRequest, 'AI native-search request does not edit the project');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Requesting a guide does not edit the file');
   const reviewRequest = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ide_review_workspace_file', arguments: { path: 'plan.md', purpose: 'Review the plan' } } }) });
   for (let attempt = 0; !api.pending && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
