@@ -40,8 +40,10 @@
 
 Inspected current official documentation, GitHub source and installed npm package
 declarations. Claims below distinguish observed APIs from runtime verification.
-Dependency versions are pinned by the root package-lock.json. No reference
-implementation code has been copied into DevForge.
+Dependency versions are pinned by the root package-lock.json. The experimental
+Code - OSS integration now includes a patch with upstream source context; its
+MIT license and pinned revision are recorded in `integrations/vscode/workbench`.
+Other reference implementations below have not been copied into DevForge.
 
 | Source | Verified observation | DevForge decision |
 | --- | --- | --- |
