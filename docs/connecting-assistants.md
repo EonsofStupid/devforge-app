@@ -62,6 +62,16 @@ and [desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-
 
 ## What the IDE tools do
 
+- `ide_native_search_review` requests a native VS Code search and opens the
+  reviewed results in a separate VS Code window when the experimental patched
+  Code - OSS workbench is running. `ide_native_search_status` returns the local
+  decision and compact outcome. A person must confirm replacement locally.
+  Stock VS Code does not expose the workbench hooks required by this flow, so
+  the tool reports unsupported there. A real editor test covers per-file and
+  all-file approval on a disposable project copy. In an isolated protocol test,
+  the installed Codex app-server discovered the bridge, requested native review
+  and received its cancellation status. This did not run a model or demonstrate
+  a call from a Codex or ChatGPT desktop conversation.
 - `ide_preview_workspace_replace` requests a separate-window review for a
   literal find and replace. The assistant gets a request ID, not approval; the
   user chooses to scan and then may apply. `ide_workspace_replace_status` takes

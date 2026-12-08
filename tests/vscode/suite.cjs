@@ -24,10 +24,17 @@ exports.run = async function run() {
   const provider = vscode.languages.registerReferenceProvider({ scheme: 'file', language: 'markdown' }, {
     provideReferences(doc) { return [new vscode.Location(doc.uri, new vscode.Position(0, 2))]; }
   });
+  const definitionProvider = vscode.languages.registerDefinitionProvider({ scheme: 'file', language: 'markdown' }, {
+    provideDefinition(doc) { return new vscode.Location(doc.uri, new vscode.Position(0, 3)); }
+  });
+  const diagnosticCollection = vscode.languages.createDiagnosticCollection('devforge-test');
+  diagnosticCollection.set(document.uri, [new vscode.Diagnostic(new vscode.Range(0, 1, 0, 2), 'Test diagnostic', vscode.DiagnosticSeverity.Warning)]);
   try {
     const refs = await api.references(document.uri.toString(), 0, 2);
     assert.equal(refs[0].line, 0, 'Uses the editor reference provider');
-  } finally { provider.dispose(); }
+    assert.ok((await api.definitions(document.uri.toString(), 0, 2)).some(item => item.uri === document.uri.toString() && item.line === 0 && item.character === 3));
+    assert.ok((await api.getFileDiagnostics(document.uri.toString())).some(item => item.line === 0 && item.character === 1 && item.severity === vscode.DiagnosticSeverity.Warning && item.message === 'Test diagnostic'));
+  } finally { provider.dispose(); definitionProvider.dispose(); diagnosticCollection.dispose(); }
   const review = api.reviewDocument(document.uri.toString(), 'Test review');
   for (let attempt = 0; !api.current && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.ok(api.pending, 'Review is pending a local decision');
@@ -218,6 +225,55 @@ exports.run = async function run() {
   {
     const mcpHeaders = { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' };
     const callTool = async (id, name, args) => (await (await fetch(config.url, { method: 'POST', headers: mcpHeaders, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) })).json()).result.structuredContent;
+    // Simulate the source-only workbench contract in stock VS Code. This verifies
+    // the bridge and cancellation, not native replacement or visual presentation.
+    if (!process.env.DEVFORGE_VSCODE_DEV_ROOT) {
+    const nativeFixtureUri = vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, 'second.md')).toString();
+      const nativeFixtureSnapshot = JSON.stringify({ workspace: 'test', versions: [], search: { status: 'ready', query: 'Updated', replacement: 'Reviewed', include: 'second.md', exclude: '', regex: false, caseSensitive: true, wholeWord: false, preserveCase: false, onlyOpenEditors: false, onlyChangedFiles: false, useExcludesAndIgnoreFiles: true, files: [{ uri: nativeFixtureUri, count: 1, matches: [{ before: 'Updated', after: 'Reviewed', contextBefore: '', contextAfter: '', line: 1, range: {} }] }] } });
+    const nativeStubs = [
+      vscode.commands.registerCommand('devforge.nativeSearch.capture', () => ({ status: 'ready', snapshot: nativeFixtureSnapshot })),
+      vscode.commands.registerCommand('devforge.nativeSearch.openFile', () => true),
+      vscode.commands.registerCommand('devforge.nativeSearch.apply', () => ({ status: 'cancelled' })),
+      vscode.commands.registerCommand('devforge.nativeSearch.cancel', () => true),
+      vscode.commands.registerCommand('devforge.nativeSearch.moveReviewWindow', () => true)
+    ];
+    try {
+      const nativeReview = await callTool(83, 'ide_native_search_review', { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' });
+      assert.equal(nativeReview.status, 'awaiting_review');
+      await api.nativeSearchReview.onMessage({ type: 'apply', id: nativeReview.requestId, scope: 'all' });
+      assert.equal((await callTool(84, 'ide_native_search_status', { requestId: nativeReview.requestId })).status, 'awaiting_review');
+      await api.nativeSearchReview.onMessage({ type: 'cancel', id: nativeReview.requestId });
+      assert.equal((await callTool(85, 'ide_native_search_status', { requestId: nativeReview.requestId })).status, 'cancelled');
+    } finally { nativeStubs.forEach(stub => stub.dispose()); }
+    } else {
+      // Uses the patched workbench's real search result and replacement preview.
+      const nativeReview = await callTool(83, 'ide_native_search_review', { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' });
+      assert.equal(nativeReview.status, 'awaiting_review');
+      assert.equal(nativeReview.matches, 1);
+      const selected = api.nativeSearchReview.review;
+      assert.equal(await vscode.commands.executeCommand('devforge.nativeSearch.openFile', selected.files[0].uri, selected.snapshot), true);
+      const edited = await vscode.workspace.openTextDocument(vscode.Uri.parse(selected.files[0].uri));
+      const original = edited.getText();
+      const edit = new vscode.WorkspaceEdit(); edit.insert(edited.uri, edited.positionAt(original.length), '\nchanged during review');
+      assert.equal(await vscode.workspace.applyEdit(edit), true);
+      assert.equal((await vscode.commands.executeCommand('devforge.nativeSearch.apply', selected.snapshot, null, 'a4d664db-318e-4f87-b0b2-10ee8260ac3a')).status, 'changed');
+      const restore = new vscode.WorkspaceEdit(); restore.replace(edited.uri, new vscode.Range(edited.positionAt(0), edited.positionAt(edited.getText().length)), original);
+      assert.equal(await vscode.workspace.applyEdit(restore), true);
+      await api.nativeSearchReview.onMessage({ type: 'cancel', id: nativeReview.requestId });
+    }
+    const liveDefinition = vscode.languages.registerDefinitionProvider({ scheme: 'file', language: 'markdown' }, { provideDefinition(doc) { return new vscode.Location(doc.uri, new vscode.Position(0, 3)); } });
+    const liveDiagnostics = vscode.languages.createDiagnosticCollection('devforge-mcp-test');
+    liveDiagnostics.set(document.uri, [new vscode.Diagnostic(new vscode.Range(0, 1, 0, 2), 'MCP diagnostic', vscode.DiagnosticSeverity.Warning)]);
+    try {
+      const definition = await callTool(80, 'ide_definitions', { uri: document.uri.toString(), line: 0, character: 2 });
+      const diagnostics = await callTool(81, 'ide_diagnostics', { uri: document.uri.toString() });
+      assert.equal(definition.status, 'ok');
+      assert.ok(definition.locations.some(item => item.uri === document.uri.toString() && item.line === 0 && item.character === 3));
+      assert.equal(diagnostics.status, 'ok');
+      assert.ok(diagnostics.diagnostics.some(item => item.line === 0 && item.character === 1 && item.severity === vscode.DiagnosticSeverity.Warning && item.message === 'MCP diagnostic'));
+      const privateUri = vscode.Uri.file(path.join(process.env.DEVFORGE_TEST_WORKSPACE, '.ai', 'chats', 'session.txt')).toString();
+      assert.equal((await callTool(82, 'ide_diagnostics', { uri: privateUri })).status, 'error');
+    } finally { liveDefinition.dispose(); liveDiagnostics.dispose(); }
     const started = await callTool(70, 'ide_preview_workspace_replace', { query: 'Updated', replacement: 'Reviewed', scope: 'second.md' });
     assert.equal(started.status, 'awaiting_review', 'MCP opens the VS Code review with a dry-run preview');
     const surface = new URL(standaloneUrl);
@@ -282,10 +338,16 @@ exports.run = async function run() {
   const beforeNativeRequest = document.getText();
   const routedResponse = await fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'Saved via DevForge', replacement: 'Updated', scope: 'plan.md' } } } }) });
   const routedResult = (await routedResponse.json()).result.structuredContent;
-  assert.equal(routedResult.status, 'requested', 'Structured intent reaches the actual VS Code host');
-  assert.equal(routedResult.route, 'ide_find_replace');
-  assert.equal(routedResult.results, 'unavailable');
-  assert.equal(routedResult.replacement, 'not_applied');
+    if (process.env.DEVFORGE_VSCODE_DEV_ROOT) {
+      assert.equal(routedResult.status, 'awaiting_review', 'Structured intent opens the native review');
+      assert.equal(routedResult.route, 'ide_native_search_review');
+      await api.nativeSearchReview.onMessage({ type: 'cancel', id: routedResult.requestId });
+    } else {
+      assert.equal(routedResult.status, 'requested', 'Structured intent reaches the actual VS Code host');
+      assert.equal(routedResult.route, 'ide_find_replace');
+      assert.equal(routedResult.results, 'unavailable');
+      assert.equal(routedResult.replacement, 'not_applied');
+    }
   assert.equal(document.getText(), beforeNativeRequest, 'AI native-search request does not edit the project');
   assert.match(await fs.readFile(document.uri.fsPath, 'utf8'), /Saved via DevForge/, 'Requesting a guide does not edit the file');
   const reviewRequest = fetch(config.url, { method: 'POST', headers: { ...config.headers, 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ide_review_workspace_file', arguments: { path: 'plan.md', purpose: 'Review the plan' } } }) });

@@ -49,7 +49,7 @@ test('local bridge accepts real MCP clients, rejects unauthenticated access, and
         assert.equal((plan.structuredContent as { status: string }).status, 'ready');
         assert.equal(guide, undefined, 'Routing alone does not present the guide');
         const routed = await client.callTool({ name: 'ide_execute_intent', arguments: { request: { intent: 'find_replace', query: 'alpha', replacement: 'beta' } } });
-        assert.deepEqual(routed.structuredContent, { status: 'requested', route: 'ide_find_replace', results: 'unavailable', replacement: 'not_applied' });
+        assert.deepEqual(routed.structuredContent, { status: 'requested', route: 'ide_find_replace', results: 'unavailable', replacement: 'not_applied', nativeReview: 'unavailable' });
         assert.equal(lastQuery, 'alpha');
         assert.equal(guide, undefined, 'Native search does not force the custom guide');
         const unsupported = await client.callTool({ name: 'ide_execute_intent', arguments: { request: { intent: 'semantic_rename', path: 'src/a.ts', line: 0, character: 0, newName: 'beta' } } });

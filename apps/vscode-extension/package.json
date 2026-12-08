@@ -16,6 +16,7 @@
       { "command": "devforge.open", "title": "DevForge: Open Workspace" },
       { "command": "devforge.reviewFile", "title": "DevForge: Review File" },
       { "command": "devforge.search", "title": "DevForge: Find and Replace" },
+      { "command": "devforge.reviewNativeSearch", "title": "DevForge: Review Current VS Code Search", "icon": "$(checklist)" },
       { "command": "devforge.resetReviewPreferences", "title": "DevForge: Reset Review Preferences" },
       { "command": "devforge.standaloneGuide", "title": "DevForge: Open Standalone Search Guide" },
       { "command": "devforge.startBridge", "title": "DevForge: Start MCP Bridge and Copy Configuration" },
@@ -25,7 +26,7 @@
       { "command": "devforge.copyCodexConfig", "title": "DevForge: Copy Codex MCP Configuration" },
       { "command": "devforge.stopBridge", "title": "DevForge: Stop MCP Bridge" }
     ],
-    "menus": { "explorer/context": [{ "command": "devforge.reviewFile", "when": "explorerResourceIsFolder == false", "group": "navigation" }] },
+    "menus": { "explorer/context": [{ "command": "devforge.reviewFile", "when": "explorerResourceIsFolder == false", "group": "navigation" }], "view/title": [{ "command": "devforge.reviewNativeSearch", "when": "view == workbench.view.search", "group": "navigation@50" }] },
     "keybindings": [{ "command": "devforge.open", "key": "ctrl+shift+q" }]
   },
   "files": ["dist/**", "README.md", "LICENSE", "THIRD_PARTY_NOTICES"]

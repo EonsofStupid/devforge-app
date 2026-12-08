@@ -12,6 +12,7 @@ import { WorkspaceReplace } from './workspace-replace.js';
 import { WorkflowDiagnostics } from './devtools/workflow-diagnostics.js';
 import { previewNudge } from '../../../packages/interaction/preview-nudge.js';
 import { isPrivateWorkspacePath } from './private-workspace.js';
+import { NativeSearchReview } from './native-search/review.js';
 
 declare const DEVFORGE_INTERNAL: boolean;
 
@@ -34,6 +35,7 @@ export class DevForgeHost implements vscode.Disposable {
   private pendingGuides: { query: string; replacement?: string }[] = [];
   private readonly workspaceReplace = new WorkspaceReplace();
   private readonly standaloneWorkspaceReplace = new WorkspaceReplace();
+  private readonly nativeSearchReview: NativeSearchReview;
   private readonly diffContent = new Map<string, string>();
   private pendingReplace?: Awaited<ReturnType<WorkspaceReplace['create']>>;
   private replaceScan?: AbortController;
@@ -44,6 +46,7 @@ export class DevForgeHost implements vscode.Disposable {
   private diagnosticRun?: { id: string; started: number; previewId?: string };
   private previewNudgeActive = false;
   constructor(private readonly context: vscode.ExtensionContext) {
+    this.nativeSearchReview = new NativeSearchReview(context, (query, replacement, scope) => this.searchInWorkspace(query, replacement, scope));
     if (DEVFORGE_INTERNAL) this.diagnostics = new WorkflowDiagnostics(context);
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('devforge-preview', {
       provideTextDocumentContent: uri => this.diffContent.get(uri.toString()) ?? ''
@@ -199,14 +202,44 @@ export class DevForgeHost implements vscode.Disposable {
     const doc = await this.document(uri); return { uri: doc.uri.toString(), version: doc.version, text: doc.getText() };
   }
 
+  /** Reject private session records before exposing language-provider results. */
+  private async languageDocument(uri: string): Promise<vscode.TextDocument> {
+    const resource = vscode.Uri.parse(uri, true);
+    const folder = vscode.workspace.getWorkspaceFolder(resource);
+    if (!folder || folder.uri.scheme !== 'file' || resource.scheme !== 'file') throw new Error('Choose a local workspace file.');
+    const [base, target] = await Promise.all([realpath(folder.uri.fsPath), realpath(resource.fsPath)]);
+    if (isPrivateWorkspacePath(path.relative(folder.uri.fsPath, resource.fsPath)) || isPrivateWorkspacePath(path.relative(base, target))) throw new Error('Private DevForge data is outside tool scope.');
+    return this.document(uri);
+  }
+
+  async definitions(uri: string, line: number, character: number): Promise<{uri: string; line: number; character: number}[]> {
+    const doc = await this.languageDocument(uri);
+    if (!Number.isSafeInteger(line) || !Number.isSafeInteger(character) || line < 0 || character < 0 || line >= doc.lineCount || character > doc.lineAt(line).text.length) throw new Error('Position is outside the document.');
+    const locations = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', doc.uri, new vscode.Position(line, character));
+    if (!locations) throw new Error('No definition provider returned results.');
+    const safe: {uri: string; line: number; character: number}[] = [];
+    for (const item of locations) {
+      const target = 'targetUri' in item ? item.targetUri : item.uri;
+      const range = 'targetUri' in item ? item.targetSelectionRange ?? item.targetRange : item.range;
+      try { const opened = await this.languageDocument(target.toString()); safe.push({ uri: opened.uri.toString(), line: range.start.line, character: range.start.character }); } catch { /* Filter locations outside the permitted workspace. */ }
+      if (safe.length > 100) break;
+    }
+    return safe;
+  }
+
+  async getFileDiagnostics(uri: string): Promise<{line: number; character: number; severity: number; message: string}[]> {
+    const doc = await this.languageDocument(uri);
+    return vscode.languages.getDiagnostics(doc.uri).slice(0, 101).map(item => ({ line: item.range.start.line, character: item.range.start.character, severity: item.severity, message: item.message.slice(0, 1000) }));
+  }
+
   async references(uri: string, line: number, character: number): Promise<{uri: string; line: number; character: number}[]> {
-    const doc = await this.document(uri);
+    const doc = await this.languageDocument(uri);
     if (!Number.isSafeInteger(line) || !Number.isSafeInteger(character) || line < 0 || character < 0 || line >= doc.lineCount || character > doc.lineAt(line).text.length) throw new Error('Position is outside the document.');
     const locations = await vscode.commands.executeCommand<vscode.Location[]>('vscode.executeReferenceProvider', doc.uri, new vscode.Position(line, character));
     if (!locations) throw new Error('No reference provider returned results.');
     const safe: {uri: string; line: number; character: number}[] = [];
     for (const item of locations) {
-      try { const target = await this.document(item.uri.toString()); safe.push({ uri: target.uri.toString(), line: item.range.start.line, character: item.range.start.character }); } catch { /* Exclude resources outside this workspace. */ }
+      try { const target = await this.languageDocument(item.uri.toString()); safe.push({ uri: target.uri.toString(), line: item.range.start.line, character: item.range.start.character }); } catch { /* Exclude resources outside this workspace. */ }
       if (safe.length > 100) break;
     }
     return safe;
@@ -232,7 +265,7 @@ export class DevForgeHost implements vscode.Disposable {
       if (isPrivateWorkspacePath(relative)) throw new Error('Private DevForge data is outside search scope.');
       filesToInclude = parts.join('/') + ((await stat(target)).isDirectory() ? '/**' : '');
     }
-    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, ...(filesToInclude ? { filesToInclude, showIncludesExcludes: true } : {}), triggerSearch: true, isRegex: false, isCaseSensitive: true, useExcludeSettingsAndIgnoreFiles: true });
+    await vscode.commands.executeCommand('workbench.action.findInFiles', { query, replace: replacement, filesToInclude: filesToInclude ?? '', filesToExclude: '', showIncludesExcludes: !!filesToInclude, triggerSearch: true, isRegex: false, isCaseSensitive: true, matchWholeWord: false, preserveCase: false, onlyOpenEditors: false, useExcludeSettingsAndIgnoreFiles: true });
     return { status: 'shown' }; // opening native search is not replacement execution
   }
 
@@ -301,6 +334,13 @@ export class DevForgeHost implements vscode.Disposable {
     const result = await this.previewWorkspaceReplace(query, replacement, scope);
     return { ...result, requestId: result.previewId };
   }
+
+  async requestNativeSearchReview(query: string, replacement: string, scope = ''): Promise<Record<string, unknown>> {
+    return this.nativeSearchReview.start(query, replacement, scope);
+  }
+  async nativeSearchReviewAvailable(): Promise<boolean> { return this.nativeSearchReview.available(); }
+  async reviewCurrentNativeSearch(): Promise<Record<string, unknown>> { return this.nativeSearchReview.startCurrent(); }
+  nativeSearchReviewStatus(id: string): Record<string, unknown> { return this.nativeSearchReview.status(id); }
 
   async openExperience(): Promise<void> {
     if (this.panel) { this.panel.reveal(vscode.ViewColumn.Active); return; }
@@ -486,7 +526,7 @@ export class DevForgeHost implements vscode.Disposable {
       } else throw new Error('Unsupported request.');
     } catch (error) { this.post({ type: 'error', message: error instanceof Error ? error.message : 'The operation failed.' }); }
   }
-  dispose(): void { this.diagnostics?.dispose(); this.diffContent.clear(); this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
+  dispose(): void { this.nativeSearchReview.dispose(); this.diagnostics?.dispose(); this.diffContent.clear(); this.standalone.dispose(); void this.pairing.stop(); this.finish({ status: 'cancelled' }); this.panel?.dispose(); this.panel = undefined; }
 }
 
 export function activate(context: vscode.ExtensionContext): DevForgeHost {
@@ -519,6 +559,12 @@ export function activate(context: vscode.ExtensionContext): DevForgeHost {
       if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust the workspace before using DevForge.'); return; }
       if (!vscode.workspace.workspaceFolders?.length) { void vscode.window.showWarningMessage('Open a project before searching.'); return; }
       await vscode.commands.executeCommand('workbench.action.replaceInFiles');
+    }),
+    vscode.commands.registerCommand('devforge.reviewNativeSearch', async () => {
+      try {
+        const result = await host.reviewCurrentNativeSearch();
+        if (result.status !== 'awaiting_review') void vscode.window.showWarningMessage('Native search review is unavailable. Open a completed Find and Replace search in a DevForge-enabled VS Code window first.');
+      } catch { void vscode.window.showWarningMessage('The native search could not be reviewed safely. Check the search scope and try again.'); }
     }),
     vscode.commands.registerCommand('devforge.resetReviewPreferences', async () => { await host.resetReviewPreferences(); void vscode.window.showInformationMessage('DevForge review and incomplete-preview guidance preferences have been reset for this workspace.'); }),
     vscode.commands.registerCommand('devforge.standaloneGuide', async () => {

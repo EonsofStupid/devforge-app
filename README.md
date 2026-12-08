@@ -17,9 +17,14 @@ extension does not download libraries at runtime. See the
 [extension instructions](apps/vscode-extension/README.md) and
 [validation notes](docs/vscode-validation.md).
 
-The VS Code extension is a first usable slice. It presents document review,
-learning and native Find and Replace, with an opt-in local MCP endpoint.
-Theia compatibility and specific Codex/Claude connections remain to be tested.
+The VS Code extension presents document review, learning and native Find and
+Replace, with an opt-in local MCP endpoint. An experimental Code - OSS
+workbench integration adds a separate review of native search results, including
+confirmation for one file or all reviewed files. It requires the patched
+workbench; the VSIX alone does not add this review to stock VS Code. See
+[native search review](integrations/vscode/workbench/README.md) for the tested
+flow and build limits. Theia and Codex/Claude desktop integration remain to be
+tested end to end.
 
 In VS Code, **Ctrl+Shift+Q** opens the DevForge editor view. On Windows with
 Edge or Chrome, **DevForge: Open Standalone Search Guide** opens the separate
@@ -34,8 +39,8 @@ The product goal is a clear visual layer over the IDE: people can absorb and
 interact with files, folders and code, review changes at their own pace, and
 learn through contextual help. Typed operation signals now open a foreground
 dialog with before/after code and direct approve/reject controls. Multi-file review
-is designed as a queue with per-file navigation or group approval; the current
-executor still produces single-file proposals.
+is designed as a queue with per-file navigation or group approval. The native
+search review supports one file or all reviewed files in the patched workbench.
 
 ## Run
 

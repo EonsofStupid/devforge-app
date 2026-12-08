@@ -29,8 +29,15 @@ Design/source references not copied, linked as dependencies, or bundled:
 - BifrostMCP: AGPL-3.0 according to its GitHub license metadata.
 - AlwaysHC/vscode-lsp-mcp-bridge: MIT according to its GitHub license metadata.
 - JetBrains MCP: documentation reference only; no redistribution rights assumed.
-- VS Code API/LSP: interface/design references only; no Microsoft branded IDE,
-  proprietary extension, marketplace access or remote server component bundled.
+- VS Code API/LSP: interface/design references. The workbench integration patch
+  under integrations/vscode/workbench modifies Code - OSS, Copyright (c)
+  Microsoft Corporation, MIT licensed, at revision
+  fd90a6deb021003d28f232fd2199a70348aa3d28. Source and license:
+  https://github.com/microsoft/vscode/tree/fd90a6deb021003d28f232fd2199a70348aa3d28
+  https://github.com/microsoft/vscode/blob/fd90a6deb021003d28f232fd2199a70348aa3d28/LICENSE.txt
+  Retain the upstream license and copyright notice in distributions. No
+  Microsoft-branded IDE, proprietary extension, marketplace access or remote
+  server component is bundled here.
 
 Before commercial binary/browser distribution, assemble complete artifact-specific notices
 and source offers, review extension licenses and generate an artifact SBOM.

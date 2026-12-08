@@ -31,7 +31,14 @@ module.exports = async function verifyCodex({ api, workspace, standaloneUrl }) {
     assert.ok(inventory.data.some(server => server.name === 'devforge' && server.tools.ide_preview_workspace_replace), 'Codex discovers the real DevForge tool');
     const call = async (tool, arguments_) => rpc('mcpServer/tool/call', { threadId, server: 'devforge', tool, arguments: arguments_ });
     const native = (await call('ide_execute_intent', { request: { intent: 'find_replace', query: 'Reviewed', replacement: 'Proven', scope: 'second.md' } })).structuredContent;
-    assert.deepEqual(native, { status: 'requested', route: 'ide_find_replace', results: 'unavailable', replacement: 'not_applied' });
+    if (process.env.DEVFORGE_VSCODE_DEV_ROOT) {
+      assert.equal(native.status, 'awaiting_review');
+      assert.equal(native.route, 'ide_native_search_review');
+      await api.nativeSearchReview.onMessage({ type: 'cancel', id: native.requestId });
+      assert.equal((await call('ide_native_search_status', { requestId: native.requestId })).structuredContent.status, 'cancelled');
+    } else {
+      assert.deepEqual(native, { status: 'requested', route: 'ide_find_replace', results: 'unavailable', replacement: 'not_applied', nativeReview: 'unavailable' });
+    }
     const startedReview = (await call('ide_preview_workspace_replace', { query: 'Reviewed', replacement: 'Proven', scope: 'second.md' })).structuredContent;
     assert.equal(startedReview.status, 'awaiting_review');
     await api.onMessage({ type: 'replaceApply', id: startedReview.requestId });

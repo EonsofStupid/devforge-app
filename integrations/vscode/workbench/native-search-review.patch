@@ -1,0 +1,382 @@
+diff --git a/src/vs/workbench/contrib/search/browser/replace.ts b/src/vs/workbench/contrib/search/browser/replace.ts
+index 2e5c3db0..e1ed9fbf 100644
+--- a/src/vs/workbench/contrib/search/browser/replace.ts
++++ b/src/vs/workbench/contrib/search/browser/replace.ts
+@@ -24,6 +24,9 @@ export interface IReplaceService {
+ 	 */
+ 	replace(files: ISearchTreeFileMatch[], progress?: IProgress<IProgressStep>): Promise<any>;
+ 
++	/** Apply the same native replacements, rejecting changed editor models. */
++	replaceReviewed(files: ISearchTreeFileMatch[], versions: ReadonlyMap<string, number>, progress?: IProgress<IProgressStep>): Promise<void>;
++
+ 	/**
+ 	 * Opens the replace preview for given file match or match
+ 	 */
+diff --git a/src/vs/workbench/contrib/search/browser/replaceService.ts b/src/vs/workbench/contrib/search/browser/replaceService.ts
+index 463b1ef5..50313379 100644
+--- a/src/vs/workbench/contrib/search/browser/replaceService.ts
++++ b/src/vs/workbench/contrib/search/browser/replaceService.ts
+@@ -114,7 +114,25 @@ export class ReplaceService implements IReplaceService {
+ 	replace(match: FileMatchOrMatch, progress?: IProgress<IProgressStep>, resource?: URI): Promise<any>;
+ 	async replace(arg: any, progress: IProgress<IProgressStep> | undefined = undefined, resource: URI | null = null): Promise<any> {
+ 		const edits = this.createEdits(arg, resource);
+-		await this.bulkEditorService.apply(edits, { progress });
++		return this.applyAndSave(edits, progress);
++	}
++
++	async replaceReviewed(files: ISearchTreeFileMatch[], versions: ReadonlyMap<string, number>, progress?: IProgress<IProgressStep>): Promise<void> {
++		const edits = this.createEdits(files).map(edit => {
++			const version = versions.get(edit.resource.toString());
++			if (version === undefined) {
++				throw new Error('The reviewed document version is unavailable.');
++			}
++			return new ResourceTextEdit(edit.resource, edit.textEdit, version, edit.metadata);
++		});
++		await this.applyAndSave(edits, progress, true);
++	}
++
++	private async applyAndSave(edits: ResourceTextEdit[], progress?: IProgress<IProgressStep>, requireApplied = false): Promise<(boolean | undefined)[]> {
++		const result = await this.bulkEditorService.apply(edits, { progress });
++		if (requireApplied && !result.isApplied) {
++			throw new Error('The reviewed edit was not applied.');
++		}
+ 
+ 		const rawTextPromises = edits.map(async e => {
+ 			if (e.resource.scheme === network.Schemas.vscodeNotebookCell) {
+diff --git a/src/vs/workbench/contrib/search/browser/searchActionsCopy.ts b/src/vs/workbench/contrib/search/browser/searchActionsCopy.ts
+index a86e84e2..0751f92b 100644
+--- a/src/vs/workbench/contrib/search/browser/searchActionsCopy.ts
++++ b/src/vs/workbench/contrib/search/browser/searchActionsCopy.ts
+@@ -7,6 +7,7 @@ import { IClipboardService } from '../../../../platform/clipboard/common/clipboa
+ import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+ import { ILabelService } from '../../../../platform/label/common/label.js';
+ import { IViewsService } from '../../../services/views/common/viewsService.js';
++import { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
+ import * as Constants from '../common/constants.js';
+ import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js';
+ import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+@@ -99,6 +100,79 @@ registerAction2(class CopyAllCommandAction extends Action2 {
+ 	}
+ });
+ 
++registerAction2(class DevForgeNativeSearchSnapshotAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.snapshot', title: nls.localize2('devforgeNativeSearchSnapshot', "Get Native Search Snapshot"), f1: false });
++	}
++	override run(accessor: ServicesAccessor) {
++		return getSearchView(accessor.get(IViewsService))?.devforgeSearchSnapshot() ?? { status: 'not_ready' as const };
++	}
++});
++
++registerAction2(class DevForgeNativeSearchOpenFileAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.openFile', title: nls.localize2('devforgeNativeSearchOpenFile', "Open Native Search Preview"), f1: false });
++	}
++	override async run(accessor: ServicesAccessor, uri: string, snapshot: string) {
++		if (typeof uri !== 'string' || uri.length > 4096 || typeof snapshot !== 'string') {
++			return false;
++		}
++		return await getSearchView(accessor.get(IViewsService))?.devforgeOpenSearchFile(uri, snapshot) ?? false;
++	}
++});
++
++registerAction2(class DevForgeNativeSearchCaptureAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.capture', title: nls.localize2('devforgeNativeSearchCapture', "Capture Native Search Review"), f1: false });
++	}
++	override async run(accessor: ServicesAccessor) {
++		return await getSearchView(accessor.get(IViewsService))?.devforgeCaptureSearchReview() ?? { status: 'not_ready' };
++	}
++});
++
++registerAction2(class DevForgeNativeSearchApplyAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.apply', title: nls.localize2('devforgeNativeSearchApply', "Apply Reviewed Search Results"), f1: false });
++	}
++	override async run(accessor: ServicesAccessor, snapshot: string, uri: string | null | undefined, operationId: string) {
++		if (typeof snapshot !== 'string' || (uri != null && typeof uri !== 'string') || typeof operationId !== 'string') {
++			return { status: 'invalid' };
++		}
++		return await getSearchView(accessor.get(IViewsService))?.devforgeApplySearchReview(snapshot, uri ?? undefined, operationId) ?? { status: 'not_ready' };
++	}
++});
++
++registerAction2(class DevForgeMoveReviewWindowAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.moveReviewWindow', title: nls.localize2('devforgeMoveReviewWindow', "Move Search Review to Window"), f1: false });
++	}
++	override async run(accessor: ServicesAccessor): Promise<boolean> {
++		const groups = accessor.get(IEditorGroupsService);
++		const source = groups.activeGroup;
++		const editor = source.activeEditor;
++		if (!editor || editor.getName() !== 'Review Find and Replace' || editor.canMoveToNewWindow(source.id) !== true) {
++			return false;
++		}
++		const part = await groups.createAuxiliaryEditorPart();
++		if (!part) { return false; }
++		if (source.activeEditor !== editor || editor.canMove(source.id, part.activeGroup.id) !== true || !source.moveEditor(editor, part.activeGroup)) {
++			part.close();
++			return false;
++		}
++		part.activeGroup.focus();
++		return true;
++	}
++});
++
++registerAction2(class DevForgeNativeSearchCancelAction extends Action2 {
++	constructor() {
++		super({ id: 'devforge.nativeSearch.cancel', title: nls.localize2('devforgeNativeSearchCancel', "Cancel Native Search Review"), f1: false });
++	}
++	override run(accessor: ServicesAccessor, operationId: string) {
++		return typeof operationId === 'string' && (getSearchView(accessor.get(IViewsService))?.devforgeCancelSearchReview(operationId) ?? false);
++	}
++});
++
+ registerAction2(class GetSearchResultsAction extends Action2 {
+ 	constructor() {
+ 		super({
+diff --git a/src/vs/workbench/contrib/search/browser/searchView.ts b/src/vs/workbench/contrib/search/browser/searchView.ts
+index 15a33757..e93ca399 100644
+--- a/src/vs/workbench/contrib/search/browser/searchView.ts
++++ b/src/vs/workbench/contrib/search/browser/searchView.ts
+@@ -86,6 +86,7 @@ import { INotebookFileInstanceMatch, isIMatchInNotebook } from './notebookSearch
+ import { searchMatchComparer } from './searchCompare.js';
+ import { AIFolderMatchWorkspaceRootImpl } from './AISearch/aiSearchModel.js';
+ import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
++import { IWorkspaceTrustManagementService } from '../../../../platform/workspace/common/workspaceTrust.js';
+ import { forcedExpandRecursively } from './searchActionsTopBar.js';
+ 
+ const $ = dom.$;
+@@ -186,6 +187,7 @@ export class SearchView extends ViewPane {
+ 	private searchWithoutFolderMessageElement: HTMLElement | undefined;
+ 
+ 	private currentSearchQ = Promise.resolve();
++	private readonly devforgeCancelledOperations = new Map<string, number>();
+ 	private addToSearchHistoryDelayer: Delayer<void>;
+ 
+ 	private toggleCollapseStateDelayer: Delayer<void>;
+@@ -225,6 +227,7 @@ export class SearchView extends ViewPane {
+ 		@IViewDescriptorService viewDescriptorService: IViewDescriptorService,
+ 		@IConfigurationService configurationService: IConfigurationService,
+ 		@IWorkspaceContextService private readonly contextService: IWorkspaceContextService,
++		@IWorkspaceTrustManagementService private readonly workspaceTrustManagementService: IWorkspaceTrustManagementService,
+ 		@ISearchViewModelWorkbenchService private readonly searchViewModelWorkbenchService: ISearchViewModelWorkbenchService,
+ 		@IContextKeyService contextKeyService: IContextKeyService,
+ 		@IReplaceService private readonly replaceService: IReplaceService,
+@@ -416,6 +419,216 @@ export class SearchView extends ViewPane {
+ 		return this.viewModel && this.viewModel.searchResult;
+ 	}
+ 
++	/** Read the live native search tree for a local review surface. Never edits files. */
++	public devforgeSearchSnapshot() {
++		const input = this.searchWidget?.searchInput;
++		const result = this.viewModel?.searchResult;
++		const completed = result?.getCachedSearchComplete(false);
++		const query = result?.query?.contentPattern;
++		if (!input || !result || !completed || !query || this.state !== SearchUIState.Idle || this.triggerQueryDelayer.isTriggered()) {
++			return { status: 'not_ready' as const };
++		}
++		if (completed.limitHit) {
++			return { status: 'incomplete' as const };
++		}
++		if (query.pattern !== input.getValue() || !!query.isRegExp !== input.getRegex() || !!query.isCaseSensitive !== input.getCaseSensitive() || !!query.isWordMatch !== input.getWholeWords()) {
++			return { status: 'not_ready' as const };
++		}
++		const files = result.matches(false);
++		if (files.length > 1000 || result.count(true) > 10000) {
++			return { status: 'too_large' as const };
++		}
++		if (files.some(file => file.matches().some(match => isIMatchInNotebook(match)))) {
++			return { status: 'unsupported' as const, reason: 'notebook_matches' };
++		}
++		if (files.some(file => file.hasReadonlyMatches())) {
++			return { status: 'unsupported' as const, reason: 'readonly_matches' };
++		}
++		return {
++			status: 'ready' as const,
++			query: input.getValue(), replacement: this.searchWidget.getReplaceValue(),
++			include: this.inputPatternIncludes.getValue(), exclude: this.inputPatternExcludes.getValue(),
++			regex: input.getRegex(), caseSensitive: input.getCaseSensitive(), wholeWord: input.getWholeWords(),
++			preserveCase: this.searchWidget.replaceInput?.getPreserveCase() ?? false,
++			onlyOpenEditors: this.inputPatternIncludes.onlySearchInOpenEditors(), onlyChangedFiles: this.inputPatternIncludes.onlySearchInChangedFiles(),
++			useExcludesAndIgnoreFiles: this.inputPatternExcludes.useExcludesAndIgnoreFiles(),
++			files: files.map(file => ({ uri: file.resource.toString(), count: file.count(), matches: file.matches().map(match => {
++				const preview = match.preview();
++				return { range: match.range(), line: match.range().startLineNumber, contextBefore: preview.before, before: preview.inside, after: match.replaceString, contextAfter: preview.after };
++			}) }))
++		};
++	}
++
++	/** Open VS Code's own pending-replacement diff for a result in the active search. */
++	public async devforgeOpenSearchFile(uri: string, expected: string): Promise<boolean> {
++		if (expected.length > 20_000_000 || (await this.devforgeCaptureSearchReview()).snapshot !== expected) {
++			return false;
++		}
++		const file = this.searchResult.matches(false).find(match => match.resource.toString() === uri);
++		if (!file || file.matches().length === 0) {
++			return false;
++		}
++		await this.replaceService.openReplacePreview(file, false, false, true);
++		return true;
++	}
++
++	/** Capture native result state and file versions for a later user decision. */
++	public async devforgeCaptureSearchReview(): Promise<{ status: string; snapshot?: string }> {
++		if (!this.workspaceTrustManagementService.isWorkspaceTrusted() || this.contextService.getWorkspace().folders.length !== 1) {
++			return { status: 'unavailable' };
++		}
++		const before = this.devforgeSearchSnapshot();
++		if (before.status !== 'ready') {
++			return { status: before.status };
++		}
++		try {
++			const versions: { uri: string; mtime: number; size: number; etag: string; version: number | null; digest: string }[] = [];
++			let totalBytes = 0;
++			for (const file of before.files) {
++				const resource = URI.parse(file.uri);
++				if (resource.scheme !== 'file' || !this.contextService.getWorkspaceFolder(resource)) {
++					throw new Error('Only local files are supported.');
++				}
++				const stat = await this.fileService.stat(resource);
++				totalBytes += stat.size;
++				if (stat.size > 10_000_000 || totalBytes > 100_000_000) {
++					return { status: 'too_large' };
++				}
++				const model = this.textFileService.files.get(resource);
++				const version = model?.isDirty() ? model.textEditorModel?.getVersionId() ?? null : null;
++				const content = await this.fileService.readFile(resource);
++				const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(content.value.buffer)))).map(byte => byte.toString(16).padStart(2, '0')).join('');
++				const verified = await this.fileService.stat(resource);
++				const currentModel = this.textFileService.files.get(resource);
++				const currentVersion = currentModel?.isDirty() ? currentModel.textEditorModel?.getVersionId() ?? null : null;
++				if (stat.etag !== verified.etag || version !== currentVersion) {
++					return { status: 'changed' };
++				}
++				versions.push({ uri: file.uri, mtime: stat.mtime, size: stat.size, etag: stat.etag, version, digest });
++			}
++			const after = this.devforgeSearchSnapshot();
++			if (JSON.stringify(before) !== JSON.stringify(after)) {
++				return { status: 'changed' };
++			}
++			return { status: 'ready', snapshot: JSON.stringify({ workspace: this.contextService.getWorkspace().id, search: before, versions }) };
++		} catch {
++			return { status: 'unavailable' };
++		}
++	}
++
++	/** Require a fresh native confirmation and reject a changed result before replacement. */
++	public devforgeCancelSearchReview(operationId: string): boolean {
++		for (const [id, created] of this.devforgeCancelledOperations) {
++			if (Date.now() - created > 600_000) {
++				this.devforgeCancelledOperations.delete(id);
++			}
++		}
++		if (!/^[0-9a-f-]{36}$/i.test(operationId) || this.devforgeCancelledOperations.size >= 100) {
++			return false;
++		}
++		this.devforgeCancelledOperations.set(operationId, Date.now());
++		return true;
++	}
++
++	public async devforgeApplySearchReview(expected: string, uri: string | undefined, operationId: string): Promise<{ status: string }> {
++		if (!/^[0-9a-f-]{36}$/i.test(operationId)) {
++			return { status: 'invalid' };
++		}
++		try {
++			return await this.devforgeApplySearchReviewOnce(expected, uri, operationId);
++		} finally {
++			this.devforgeCancelledOperations.delete(operationId);
++		}
++	}
++
++	private async devforgeApplySearchReviewOnce(expected: string, uri: string | undefined, operationId: string): Promise<{ status: string }> {
++		if (expected.length > 20_000_000 || (uri !== undefined && uri.length > 4096)) {
++			return { status: 'invalid' };
++		}
++		if (this.devforgeCancelledOperations.has(operationId)) {
++			return { status: 'cancelled' };
++		}
++		const current = await this.devforgeCaptureSearchReview();
++		if (current.status !== 'ready' || current.snapshot !== expected) {
++			return { status: 'changed' };
++		}
++		const files = this.searchResult.matches(false);
++		const selected = uri === undefined ? files : files.filter(file => file.resource.toString() === uri);
++		if (!selected.length) {
++			return { status: 'empty' };
++		}
++		const occurrences = selected.reduce((sum, file) => sum + file.count(), 0);
++		const expectedTexts: { resource: URI; text: string; version: number }[] = [];
++		try {
++			for (const file of selected) {
++				const resolved = await this.textFileService.files.resolve(file.resource);
++				const model = resolved.textEditorModel;
++				if (!model) {
++					return { status: 'unavailable' };
++				}
++				const version = model.getVersionId();
++				let text = model.getValue();
++				const edits = file.matches().map(match => ({ start: model.getOffsetAt(match.range().getStartPosition()), end: model.getOffsetAt(match.range().getEndPosition()), text: match.replaceString })).sort((a, b) => b.start - a.start);
++				let nextStart = text.length;
++				for (const edit of edits) {
++					if (edit.end > nextStart || edit.start > edit.end) {
++						return { status: 'unavailable' };
++					}
++					text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
++					nextStart = edit.start;
++				}
++				if (model.getVersionId() !== version) {
++					return { status: 'changed' };
++				}
++				expectedTexts.push({ resource: file.resource, text, version });
++			}
++		} catch {
++			return { status: 'unavailable' };
++		}
++		const confirmation = await this.dialogService.confirm({
++			title: nls.localize('devforge.replace.confirm.title', "Replace Reviewed Matches"),
++			message: this.buildReplaceAllConfirmationMessage(occurrences, selected.length, this.searchWidget.getReplaceValue()),
++			primaryButton: nls.localize({ key: 'devforge.replace.confirm.button', comment: ['&& denotes a mnemonic'] }, "&&Replace")
++		});
++		if (!confirmation.confirmed) {
++			return { status: 'cancelled' };
++		}
++		if (this.devforgeCancelledOperations.has(operationId)) {
++			return { status: 'cancelled' };
++		}
++		const confirmed = await this.devforgeCaptureSearchReview();
++		if (confirmed.status !== 'ready' || confirmed.snapshot !== expected) {
++			return { status: 'changed' };
++		}
++		for (const expectedText of expectedTexts) {
++			if (this.textFileService.files.get(expectedText.resource)?.textEditorModel?.getVersionId() !== expectedText.version) {
++				return { status: 'changed' };
++			}
++		}
++		if (this.devforgeCancelledOperations.has(operationId)) {
++			return { status: 'cancelled' };
++		}
++		try {
++			const currentFiles = uri === undefined ? this.searchResult.matches(false) : this.searchResult.matches(false).filter(file => file.resource.toString() === uri);
++			if (currentFiles.length !== expectedTexts.length) {
++				return { status: 'changed' };
++			}
++			const versions = new Map(expectedTexts.map(item => [item.resource.toString(), item.version]));
++			await this.progressService.withProgress({ location: this.getProgressLocation(), delay: 100, total: occurrences }, progress => this.replaceService.replaceReviewed(currentFiles, versions, progress));
++			this.searchResult.remove(currentFiles);
++			await this.queueRefreshTree();
++			for (const expectedText of expectedTexts) {
++				const resolved = await this.textFileService.files.resolve(expectedText.resource);
++				if (resolved.textEditorModel?.getValue() !== expectedText.text) {
++					return { status: 'verification_failed' };
++				}
++			}
++			return { status: 'applied' };
++		} catch {
++			return { status: 'failed' };
++		}
++	}
++
+ 	get model(): ISearchModel {
+ 		return this.viewModel;
+ 	}

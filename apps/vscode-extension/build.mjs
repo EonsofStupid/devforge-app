@@ -21,6 +21,7 @@ await build({ entryPoints: [join(extension, 'src/extension.ts')], outfile: join(
 await copyFile(join(extension, 'src/stdio-proxy.cjs'), join(dist, 'stdio-proxy.cjs'));
 await copyFile(join(extension, 'src/bridge-discovery.cjs'), join(dist, 'bridge-discovery.cjs'));
 await copyFile(join(extension, 'src/relay-launcher.cjs'), join(dist, 'relay-launcher.cjs'));
+for (const file of ['native-review.js', 'native-review.css']) await copyFile(join(extension, 'webview', file), join(dist, file));
 await mkdir(join(dist, 'standalone'), { recursive: true });
 for (const file of ['index.html', 'app.js', 'app.css', 'replace-view.js', 'document-model.js', 'document-view.js']) await copyFile(join(root, 'apps', 'standalone-ui', file), join(dist, 'standalone', file));
 await copyFile(join(root, 'LICENSE'), join(extension, 'LICENSE'));

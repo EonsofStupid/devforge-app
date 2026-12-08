@@ -12,6 +12,9 @@ const ROUTABLE_TOOLS = new Set(['ide_review_workspace_file', 'ide_show_learning'
 /** Host boundary is independent of the MCP transport and model provider. */
 export interface BridgeHost {
   requestWorkspaceReplace?(query: string, replacement: string, scope?: string): Promise<Record<string, unknown>>;
+  requestNativeSearchReview?(query: string, replacement: string, scope?: string): Promise<Record<string, unknown>>;
+  nativeSearchReviewStatus?(id: string): Record<string, unknown>;
+  nativeSearchReviewAvailable?(): Promise<boolean>;
   workspaceReplaceStatus?(id: string): Record<string, unknown>;
   reviewInstruction?(kind: 'rule' | 'memory' | 'plan' | 'adr', title: string, content: string, workspace?: string, correlationId?: string): Promise<{ status: string; changed?: boolean; message?: string; content?: string }>;
   reviewStandaloneWorkspaceFile?(filePath: string, workspace?: string, purpose?: string): Promise<{ status: string; changed?: boolean; uri?: string; version?: number; message?: string }>;
@@ -25,6 +28,8 @@ export interface BridgeHost {
   listReviewDocuments(workspace?: string): Promise<{ workspace: string; files: string[]; truncated: boolean }>;
   searchInWorkspace(query: string, replacement?: string, scope?: string): Promise<{ status: 'shown' }>;
   references(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
+  definitions?(uri: string, line: number, character: number): Promise<{ uri: string; line: number; character: number }[]>;
+  getFileDiagnostics?(uri: string): Promise<{ line: number; character: number; severity: number; message: string }[]>;
 }
 
 type ToolResult = Record<string, unknown>;
@@ -36,6 +41,11 @@ function createMcp(host: BridgeHost): McpServer {
     try { return result(await host.requestWorkspaceReplace(query, replacement, scope)); } catch { return result({ status: 'error', code: 'unavailable' }); }
   });
   server.registerTool('ide_workspace_replace_status', { description: 'Get the compact status or outcome for a replacement request ID; no source contents are returned.', inputSchema: z.object({ requestId: z.string().uuid() }).strict() }, async ({ requestId }) => result(host.workspaceReplaceStatus?.(requestId) ?? { status: 'unsupported' }));
+  server.registerTool('ide_native_search_review', { description: 'Open VS Code native Find and Replace and a separate review window sourced from the native search tree. Requires the DevForge native-search workbench integration. The local user confirms any replacement; the call never edits.', inputSchema: z.object({ query: z.string().min(1).max(1000), replacement: z.string().max(1000), scope: z.string().max(1000).optional() }).strict() }, async ({ query, replacement, scope }) => {
+    if (!host.requestNativeSearchReview) return result({ status: 'unsupported' });
+    try { return result(await host.requestNativeSearchReview(query, replacement, scope)); } catch { return result({ status: 'error', code: 'unavailable', message: 'Native search review could not be opened safely.' }); }
+  });
+  server.registerTool('ide_native_search_status', { description: 'Get the current local decision or native replacement status for a native search review. No source contents are returned.', inputSchema: z.object({ requestId: z.string().uuid() }).strict() }, async ({ requestId }) => result(host.nativeSearchReviewStatus?.(requestId) ?? { status: 'unsupported' }));
   server.registerTool('ui_present_document', { description: 'Present a versioned plan or ADR proposal to the local user. Returns a correlated decision and edited text only when changed. No file is written and execution is not authorized.', inputSchema: z.object({ signal: documentSignalSchema }).strict() }, async ({ signal }) => {
     if (!host.reviewInstruction) return result({ status: 'unsupported', requestId: signal.requestId });
     try { return result({ ...await host.reviewInstruction(signal.kind, signal.title, signal.content, signal.workspace, signal.requestId), requestId: signal.requestId }); }
@@ -62,7 +72,10 @@ function createMcp(host: BridgeHost): McpServer {
     try { return result(await host.startStandaloneGuide(query, replacement)); } catch { return result({ status: 'error', code: 'unavailable' }); }
   });
   server.registerTool('ui_guidance_status', { description: 'Get the compact, correlated status of a standalone guided experience. Completed means the user finished the guide, not that files were changed.', inputSchema: z.object({ requestId: z.string().uuid() }).strict() }, async ({ requestId }) => result(host.standaloneGuideStatus(requestId)));
-  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations.', inputSchema: z.object({}).strict() }, async () => result({ status: 'ok', host: 'vscode-extension', operations: ['ide_preview_workspace_replace', 'ide_workspace_replace_status', 'ui_present_document', 'ui_review_adr', 'ui_review_plan', 'ui_review_instruction', 'ui_review_workspace_document', 'ui_start_guidance', 'ui_guidance_status', 'ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references', 'ide_route_intent', 'ide_execute_intent', 'ide_select_model'], unsupported: ['semantic_rename_apply', 'workspace_move_with_imports', 'model_execution'] }));
+  server.registerTool('ide_capabilities', { description: 'Discover the currently implemented DevForge IDE operations. Language operations depend on the active VS Code providers.', inputSchema: z.object({}).strict() }, async () => {
+    const nativeReview = await host.nativeSearchReviewAvailable?.() ?? false;
+    return result({ status: 'ok', host: 'vscode-extension', operations: ['ide_preview_workspace_replace', 'ide_workspace_replace_status', ...(nativeReview ? ['ide_native_search_review', 'ide_native_search_status'] : []), 'ui_present_document', 'ui_review_adr', 'ui_review_plan', 'ui_review_instruction', 'ui_review_workspace_document', 'ui_start_guidance', 'ui_guidance_status', 'ide_show', 'ide_show_learning', 'ide_guide_find_replace', 'ide_find_replace', 'ide_review_document', 'ide_review_workspace_file', 'ide_list_review_documents', 'ide_references', ...(host.definitions ? ['ide_definitions'] : []), ...(host.getFileDiagnostics ? ['ide_diagnostics'] : []), 'ide_route_intent', 'ide_execute_intent', 'ide_select_model'], unsupported: [...(!nativeReview ? ['ide_native_search_review'] : []), 'semantic_rename_apply', 'workspace_move_with_imports', 'model_execution'] });
+  });
   server.registerTool('ide_select_model', { description: 'Select among caller-supplied model profiles by explicit requirements and preference. Profile facts are not verified; no model is called and no cost or quality savings are guaranteed.', inputSchema: z.object({ request: modelRouteSchema }).strict() }, async ({ request }) => result(routeModel(request)));
   server.registerTool('ide_route_intent', { description: 'Plan a structured DevForge intent using this host’s advertised capabilities. Planning does not open a UI or execute an action.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => result(routeIntent(request, ROUTABLE_TOOLS)));
   server.registerTool('ide_execute_intent', { description: 'Route a structured intent to a supported DevForge visual experience. Review waits for the user; other presentations report requested. Never performs unsupported semantic edits.', inputSchema: z.object({ request: intentSchema }).strict() }, async ({ request }) => {
@@ -72,7 +85,9 @@ function createMcp(host: BridgeHost): McpServer {
       switch (route.intent) {
         case 'review_document': return result({ ...await host.reviewWorkspaceFile(route.arguments.path, route.arguments.workspace, route.arguments.purpose), route: route.tool });
         case 'learn': await host.showLearning(route.arguments.interactionId); return result({ status: 'requested', route: route.tool });
-        case 'find_replace': await host.searchInWorkspace(route.arguments.query, route.arguments.replacement, route.arguments.scope); return result({ status: 'requested', route: route.tool, results: 'unavailable', replacement: 'not_applied' });
+        case 'find_replace':
+          if (route.arguments.replacement !== undefined && host.requestNativeSearchReview && await host.nativeSearchReviewAvailable?.()) return result({ ...await host.requestNativeSearchReview(route.arguments.query, route.arguments.replacement, route.arguments.scope), route: 'ide_native_search_review' });
+          await host.searchInWorkspace(route.arguments.query, route.arguments.replacement, route.arguments.scope); return result({ status: 'requested', route: route.tool, results: 'unavailable', replacement: 'not_applied', nativeReview: 'unavailable' });
       }
     } catch { return result({ status: 'error', code: 'unavailable', route: route.tool }); }
   });
@@ -99,6 +114,14 @@ function createMcp(host: BridgeHost): McpServer {
   });
   server.registerTool('ide_references', { description: 'Use registered IDE language providers to find references at a zero-based UTF-16 position.', inputSchema: z.object({ uri: z.string().min(1).max(4096), line: z.number().int().min(0), character: z.number().int().min(0) }).strict() }, async ({ uri, line, character }) => {
     try { const refs = await host.references(uri, line, character); return result({ status: 'ok', locations: refs.slice(0, 100), returned: Math.min(refs.length, 100), truncated: refs.length > 100 }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Reference provider unavailable or request outside the workspace.' }); }
+  });
+  server.registerTool('ide_definitions', { description: 'Ask the existing VS Code definition provider for locations within the trusted workspace. Positions are zero-based UTF-16; results are capped at 100.', inputSchema: z.object({ uri: z.string().min(1).max(4096), line: z.number().int().min(0), character: z.number().int().min(0) }).strict() }, async ({ uri, line, character }) => {
+    if (!host.definitions) return result({ status: 'unsupported' });
+    try { const locations = await host.definitions(uri, line, character); return result({ status: 'ok', locations: locations.slice(0, 100), returned: Math.min(locations.length, 100), truncated: locations.length > 100 }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Definition provider unavailable or request outside the permitted workspace.' }); }
+  });
+  server.registerTool('ide_diagnostics', { description: 'Read the current VS Code diagnostics for one permitted workspace file. Empty results do not prove a successful build or that analysis has completed.', inputSchema: z.object({ uri: z.string().min(1).max(4096) }).strict() }, async ({ uri }) => {
+    if (!host.getFileDiagnostics) return result({ status: 'unsupported' });
+    try { const diagnostics = await host.getFileDiagnostics(uri); return result({ status: 'ok', diagnostics: diagnostics.slice(0, 100), returned: Math.min(diagnostics.length, 100), truncated: diagnostics.length > 100 }); } catch { return result({ status: 'error', code: 'unavailable', message: 'Diagnostics unavailable or request outside the permitted workspace.' }); }
   });
   return server;
 }
