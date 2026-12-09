@@ -56,3 +56,29 @@ The test creates a disposable project archive
 and isolated editor profile under `work/`, and uses the checkout's Playwright
 dependency. `DEVFORGE_UI_TEST_PORT` can select a free local debugging port. This
 is an interactive editor test and must not be run against a real workspace.
+
+### Windows internal evaluation package
+
+An upstream `vscode-win32-x64` package and an unpacked DevForge internal VSIX
+can be assembled into a new, isolated directory with:
+
+```powershell
+node integrations/vscode/workbench/assemble-windows.mjs <editor-package> <unpacked-internal-extension> <new-output-directory>
+```
+
+The output includes the internal extension and a portable profile. Open
+`Code - OSS.exe` from that directory and select a trusted local project. The
+assembly command refuses to replace an existing output. It does not configure
+an assistant client or produce a signed or public release. Packaging requires
+the Windows SDK tools, including `signtool.exe`, on the build process's PATH.
+On a local Windows x64 assembly, the packaged editor's real confirmation flow
+was exercised for one selected file, all 101 files, and cancellation against
+a disposable archive of this repository. This does not establish behavior for
+every project or prove a connection to a desktop assistant.
+
+To run the visual check on an assembled package, set
+`DEVFORGE_TEST_PACKAGED=1` and `DEVFORGE_VSCODE_EXECUTABLE` to its executable;
+`DEVFORGE_VSCODE_DEV_ROOT` still points to the source checkout for Playwright.
+The check uses its own portable profile and does not use the evaluation build's
+profile. Do not distribute this internal package without a separate dependency
+and licensing review.

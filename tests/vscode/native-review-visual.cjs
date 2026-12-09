@@ -18,7 +18,9 @@ const availablePort = requested => new Promise((resolve, reject) => {
   fs.mkdirSync('work', { recursive: true });
   const testRoot = fs.mkdtempSync(path.resolve('work/native-review-visual-'));
   const workspace = path.join(testRoot, 'project');
-  const profile = path.join(testRoot, 'profile');
+  const packaged = process.env.DEVFORGE_TEST_PACKAGED === '1';
+  const portable = path.join(testRoot, 'portable');
+  const profile = packaged ? path.join(portable, 'user-data') : path.join(testRoot, 'profile');
   fs.mkdirSync(workspace);
   const archive = path.join(testRoot, 'project.tar');
   execFileSync('git', ['archive', 'HEAD', '-o', archive]);
@@ -29,14 +31,21 @@ const availablePort = requested => new Promise((resolve, reject) => {
   const beforeReadme = fs.readFileSync(readmePath, 'utf8');
   const port = await availablePort(process.env.DEVFORGE_UI_TEST_PORT ? Number(process.env.DEVFORGE_UI_TEST_PORT) : 0);
   const executable = process.env.DEVFORGE_VSCODE_EXECUTABLE || path.join(root, '.build/electron/Code - OSS.exe');
-  const proc = spawn(executable, [root, workspace, '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', `--remote-debugging-port=${port}`, '--user-data-dir=' + profile, '--extensions-dir=' + path.join(testRoot, 'extensions'), '--extensionDevelopmentPath=' + path.resolve('apps/vscode-extension')], { env: { ...process.env, VSCODE_DEV: '1', NODE_ENV: 'development' }, stdio: 'ignore', windowsHide: true });
+  const env = { ...process.env };
+  if (packaged) { delete env.VSCODE_DEV; delete env.NODE_ENV; env.VSCODE_PORTABLE = portable; }
+  else { env.VSCODE_DEV = '1'; env.NODE_ENV = 'development'; }
+  const editorLog = fs.openSync(path.join(testRoot, 'editor.log'), 'w');
+  const proc = spawn(executable, [...(packaged ? [] : [root]), workspace, '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', `--remote-debugging-port=${port}`, '--user-data-dir=' + profile, '--extensions-dir=' + path.join(testRoot, 'extensions'), ...(packaged ? [] : ['--extensionDevelopmentPath=' + path.resolve('apps/vscode-extension')])], { env, stdio: ['ignore', editorLog, editorLog], windowsHide: true });
+  let exited;
+  proc.on('exit', (code, signal) => { exited = { code, signal }; });
   let browser;
   try {
-    for (let i = 0; i < 100 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); } catch { await wait(500); } }
-    if (!browser) throw new Error('Editor did not start');
+    for (let i = 0; i < 100 && !browser && !exited; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); } catch { await wait(500); } }
+    if (!browser) throw new Error(`Editor did not start (${JSON.stringify(exited)}); see ${path.join(testRoot, 'editor.log')}`);
     await wait(15000);
     const pages = browser.contexts().flatMap(context => context.pages());
-    const page = pages.find(item => item.url().includes('workbench-dev.html'));
+    const page = pages.find(item => item.url().includes(packaged ? 'workbench.html' : 'workbench-dev.html'));
+    if (!page) throw new Error('Editor workbench did not appear');
     await page.keyboard.press('Control+Shift+H'); await wait(1500);
     await page.getByPlaceholder('Search', { exact: true }).fill('DevForge');
     await page.getByPlaceholder('Replace', { exact: true }).fill('DevForge_Review_Test');
@@ -92,5 +101,5 @@ const availablePort = requested => new Promise((resolve, reject) => {
     }
     console.log(`PASS normal-editor confirmation and ${allMode ? `all ${contents.size} reviewed files` : 'selected-file'} replacement`);
     await reviewPage.screenshot({ path: path.join(testRoot, 'review.png') }).catch(() => {});
-  } finally { await browser?.close(); proc.kill(); }
+  } finally { await browser?.close(); proc.kill(); fs.closeSync(editorLog); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
